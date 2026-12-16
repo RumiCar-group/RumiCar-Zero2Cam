@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""The installed application on an Android device or emulator, operated by
+touches as a user does, against the car stand (mobile/car-stand) on this
+computer.  What the car does is read from the stand's PWM files.
+
+  android.py <apk> <work directory of car-stand/run.sh> <folder for pictures> [car's address as the device sees it]
+
+Needs adb on the PATH, and the stand running (car-stand/run.sh).  The default
+address, 10.0.2.2, is this computer as an emulator sees it.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "com.rumicar.drivemanager"
+apk, work, pictures = sys.argv[1:4]
+address = sys.argv[4] if len(sys.argv) > 4 else "10.0.2.2"
+os.makedirs(pictures, exist_ok=True)
+failures = []
+
+
+def adb(*args, check=True, binary=False):
+    r = subprocess.run(["adb", *args], capture_output=True, timeout=120)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.decode(errors='replace')}")
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def nodes():
+    for _ in range(6):
+        out = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+        if "<hierarchy" in out:
+            return list(ET.fromstring(out[out.index("<hierarchy"):out.rindex("</hierarchy>") + 12]).iter("node"))
+        time.sleep(1)
+    raise RuntimeError("no screen contents: " + out[:300])
+
+
+def find(name, wait=20):
+    """The centre and bounds of an element by AutomationId or text."""
+    until = time.time() + wait
+    while True:
+        seen = nodes()
+        for n in seen:
+            if name in (n.get("resource-id", "").split("/")[-1], n.get("content-desc"), n.get("text")):
+                x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+                if x2 > x1 and y2 > y1:
+                    return n, (x1, y1, x2, y2)
+        if time.time() > until:
+            raise RuntimeError(f"'{name}' is not on the screen: " + ", ".join(
+                f"{n.get('resource-id')}|{n.get('content-desc')}|{n.get('text')}" for n in seen if n.get("resource-id") or n.get("text")))
+        time.sleep(0.5)
+
+
+def tap(name):
+    _, (x1, y1, x2, y2) = find(name)
+    tap_at((x1, y1, x2, y2))
+
+
+def tap_at(bounds):
+    x1, y1, x2, y2 = bounds
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def picture(name):
+    with open(os.path.join(pictures, name + ".png"), "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def duty(channel):
+    d = os.path.join(work, "pwmchip", f"pwm{channel}")
+    for _ in range(50):
+        try:
+            return int(open(d + "/duty_cycle").read()) / int(open(d + "/period").read())
+        except (ValueError, ZeroDivisionError):
+            time.sleep(0.002)
+    raise RuntimeError("cannot read the PWM files")
+
+
+def drive():
+    return duty(0) - duty(1)
+
+
+def check(what, condition, wait=5.0):
+    start = time.time()
+    while True:
+        if condition():
+            print(f"OK   {what} ({time.time() - start:.2f} s)", flush=True)
+            return
+        if time.time() - start > wait:
+            print(f"FAIL {what} (drive {drive():.2f})", flush=True)
+            failures.append(what)
+            return
+        time.sleep(0.02)
+
+
+def touch(action, x, y):
+    adb("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
+
+
+def main():
+    adb("wait-for-device")
+    adb("uninstall", PACKAGE, check=False)
+    adb("install", "-r", apk)
+    adb("logcat", "-c", check=False)
+    adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    find("connect", wait=90)
+    picture("01-start")
+
+    # The address of the stand, and no Wi-Fi switching (the stand is on the device's normal network).
+    tap("tab-settings")
+    find("tab-settings")
+    adb("shell", "input", "swipe", "500", "1500", "500", "300", "300")
+    time.sleep(1)
+    picture("02-settings")
+    tap("join-wifi")
+    _, (x1, y1, x2, y2) = find("host")
+    adb("shell", "input", "tap", str(x2 - 20), str((y1 + y2) // 2))
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(20):
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    adb("shell", "input", "text", address)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")   # the keyboard
+    time.sleep(1)
+    check("the address is entered", lambda: find("host")[0].get("text") == address, 3)
+    tap("tab-drive")
+
+    tap("connect")
+    check("connected", lambda: find("connection")[0].get("text") == "接続", 20)
+    time.sleep(2)
+    picture("03-connected")
+    tap("mode-manual")
+    time.sleep(1)
+    _, (x1, y1, x2, y2) = find("pad")
+    _, (ex1, ey1, ex2, ey2) = find("estop")
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+
+    touch("DOWN", cx, cy)
+    touch("MOVE", cx, y1 + 10)
+    check("finger at the top of the pad: forward at 153/255", lambda: abs(drive() - 0.6) < 0.02)
+    picture("04-forward")
+    touch("MOVE", x1 + 30, y2 - 10)
+    check("finger down left: reverse", lambda: drive() < -0.3)
+    touch("UP", x1 + 30, y2 - 10)
+    check("finger off: the car stops", lambda: drive() == 0, 1)
+
+    touch("DOWN", cx, y1 + 10)
+    check("driving again", lambda: drive() > 0.3)
+    touch("CANCEL", cx, y1 + 10)
+    check("touch taken away by the system: the car stops", lambda: drive() == 0, 1)
+
+    adb("shell", "input", "swipe", str(int(cx)), str(y1 + 10), str(int(cx)), str(y1 + 20), "1500")
+    check("after a press of 1.5 s the car stands", lambda: drive() == 0, 1)
+    adb("shell", "input", "tap", str((ex1 + ex2) // 2), str((ey1 + ey2) // 2))
+    time.sleep(1)
+    picture("05-estop")
+    touch("DOWN", cx, y1 + 10)
+    time.sleep(1)
+    check("e-stop: the pad does not drive", lambda: drive() == 0, 0)
+    touch("UP", cx, y1 + 10)
+    tap("estop-clear")
+    time.sleep(1)
+
+    # Home while the finger drives: the system cancels the touch and stops the application.
+    touch("DOWN", cx, y1 + 10)
+    check("driving", lambda: drive() > 0.3)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    check("home: the car stops", lambda: drive() == 0, 2)
+    time.sleep(3)
+    adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    check("back: connected again", lambda: find("connection")[0].get("text") == "接続", 20)
+    time.sleep(1)
+    touch("DOWN", cx, y1 + 10)
+    check("drives on a new press", lambda: drive() > 0.3)
+    touch("UP", cx, y1 + 10)
+
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    time.sleep(3)
+    picture("06-landscape")
+    _, (x1, y1, x2, y2) = find("pad")
+    touch("DOWN", (x1 + x2) / 2, y1 + 10)
+    check("sideways: the pad drives", lambda: drive() > 0.3)
+    touch("UP", (x1 + x2) / 2, y1 + 10)
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    time.sleep(3)
+
+    _, tab_drive = find("tab-drive")
+    _, tab_status = find("tab-status")
+    tap("tab-log")
+    time.sleep(1)
+    picture("08-log")
+    tap_at(tab_status)
+    time.sleep(1)
+    picture("07-status")
+    tap_at(tab_drive)   # the status page changes all the time, so the screen is read on 「走行」 again
+    time.sleep(1)
+    tap("connect")
+    check("disconnected", lambda: find("connection")[0].get("text") == "切断", 5)
+    picture("09-disconnected")
+    pid = adb("shell", "pidof", PACKAGE, check=False).strip()
+    check("the application is still running", lambda: pid != "", 0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # the pictures and the log tell more than the stack
+        print("FAIL", e)
+        failures.append(str(e))
+        picture("99-failure")
+    if failures:
+        print(adb("logcat", "-d", "-v", "brief", "*:E", check=False)[-6000:])
+        print(adb("logcat", "-d", "-s", "DOTNET", "AndroidRuntime", "monodroid", "mono-rt", check=False)[-6000:])
+    print("all checks passed" if not failures else f"{len(failures)} checks failed")
+    sys.exit(1 if failures else 0)

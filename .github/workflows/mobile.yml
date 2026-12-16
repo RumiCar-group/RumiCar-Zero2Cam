@@ -1,0 +1,111 @@
+name: mobile
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', 'pc/RumiCar.Protocol/**', 'car/core/**', 'car/logic/**', '.github/workflows/mobile.yml']
+  pull_request:
+    paths: ['mobile/**', 'pc/RumiCar.Protocol/**', 'car/core/**', 'car/logic/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  PROJECT: mobile/RumiCar.Mobile/RumiCar.Mobile.csproj
+
+jobs:
+  core:
+    name: session against rumicar-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Car stand (the real rumicar-core without its hardware)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev
+          mobile/car-stand/run.sh --build-only "$RUNNER_TEMP/stand"
+      - name: Connection, recovery, driving over TCP
+        run: |
+          dotnet build mobile/RumiCar.Mobile.Core.Tests -c Release
+          dotnet mobile/RumiCar.Mobile.Core.Tests/bin/Release/net10.0/RumiCar.Mobile.Core.Tests.dll "$RUNNER_TEMP/stand" .
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Version (builds that are not a release get +g<commit>)
+        run: |
+          v="$(sed -n 's:.*<Version>\([0-9.]*\)</Version>.*:\1:p' "$PROJECT")"
+          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          echo "INFO_VERSION=${v}+g${sha:0:7}" >> "$GITHUB_ENV"
+      - name: MAUI workload
+        run: dotnet workload install maui-android
+      # Signed with the debug key of the build machine: for trying out, not for distribution.
+      - name: Build the APK (all warnings are errors)
+        run: dotnet publish "$PROJECT" -f net10.0-android -c Release -p:InformationalVersion="$INFO_VERSION" -o "$RUNNER_TEMP/apk"
+      - name: The APK
+        run: |
+          ls -l "$RUNNER_TEMP/apk"
+          mkdir -p out && cp "$RUNNER_TEMP"/apk/*-Signed.apk out/RumiCarDriveManager-android.apk
+      - uses: actions/upload-artifact@v5
+        with:
+          name: RumiCarDriveManager-android
+          path: out/RumiCarDriveManager-android.apk
+          if-no-files-found: error
+      - name: Car stand
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev
+          mobile/car-stand/run.sh --build-only "$RUNNER_TEMP/stand"
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The application on an emulator against the car stand
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: mobile/ui-test/ci-android.sh "$RUNNER_TEMP/stand" "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: android-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+
+  ios:
+    name: iPhone
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Tools
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          dotnet workload install maui-ios
+          dotnet workload list
+      - name: Build for the iPhone, not signed (all warnings are errors)
+        run: |
+          v="$(sed -n 's:.*<Version>\([0-9.]*\)</Version>.*:\1:p' "$PROJECT")"
+          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          echo "INFO_VERSION=${v}+g${sha:0:7}" >> "$GITHUB_ENV"
+          dotnet build "$PROJECT" -f net10.0-ios -c Release -r ios-arm64 -p:TargetFrameworks=net10.0-ios \
+            -p:EnableCodeSigning=false -p:InformationalVersion="${v}+g${sha:0:7}"

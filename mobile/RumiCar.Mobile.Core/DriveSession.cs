@@ -1,0 +1,801 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Text.Json;
+using RumiCar.Protocol;
+using RumiCar.Protocol.Control;
+using RumiCar.Protocol.Link;
+using RumiCar.Protocol.Telemetry;
+
+namespace RumiCar.Mobile.Core;
+
+/// <summary>
+/// The drive manager's work without its screens: the connection to the car and
+/// its recovery, the modes, the emergency stop, manual driving and the drive
+/// settings.  The behaviour is that of the PC's drive manager (docs 5.1, 5.2,
+/// 6.2); what a phone adds is the Wi-Fi (<see cref="ICarNetwork"/>) and the
+/// application going to the background (<see cref="SuspendAsync"/>).
+///
+/// Everything here runs on the UI thread: the caller calls from it, the
+/// callbacks of the connection come through <c>post</c>, and
+/// <see cref="Tick"/> is called every <see cref="TickInterval"/>.
+/// </summary>
+public sealed class DriveSession
+{
+    public const string ClientName = "RumiCarDriveManager Mobile";
+
+    /// <summary>How often <see cref="Tick"/> is to be called.</summary>
+    public static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(50);
+    /// <summary>After a loss: an attempt every 2 s until connected or given up by the user.</summary>
+    public static readonly TimeSpan ReconnectInterval = TimeSpan.FromSeconds(2);
+    /// <summary>The first connection: how long the car is tried (its Wi-Fi may have just been joined and have no address yet).</summary>
+    public static readonly TimeSpan FirstConnectWindow = TimeSpan.FromSeconds(12);
+    /// <summary>A changed setting is sent this long after the last move of its control.</summary>
+    public static readonly TimeSpan SettingsDelay = TimeSpan.FromMilliseconds(300);
+    /// <summary>While reconnecting, the system is asked to join the car's network at most this often (it may show a dialog).</summary>
+    public static readonly TimeSpan JoinInterval = TimeSpan.FromSeconds(15);
+
+    private readonly ICarNetwork _network;
+    private readonly Action<Action> _post;
+    private readonly string _appVersion;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly LinkMonitor _monitor = new() { DeviceWifi = "スマホの Wi-Fi" };
+    private readonly ManualInput _manual = new();
+    private readonly Overlay _overlay = new();
+
+    private CarConnection? _car;
+    private CancellationTokenSource? _connecting;   // set while connecting or reconnecting
+    private bool _suspended;
+    private bool _resume;                           // was in use when the application went to the background
+    private string? _lastConnectFailure;            // a failure repeated by the next attempts is logged once
+    private string? _lastJoinMessage;
+    private TimeSpan? _lastJoinAsked;
+    private DateTime _lostAt;
+
+    private bool _manualMode;
+    private (int Steer, int SteerPwm, int DriveDir, int DrivePwm)? _manualSent;   // null = send the next command in any case
+    private bool _manualSending;
+    private bool _autoClearing;
+
+    private bool _applyingSettings;
+    private bool _pendingManualMax, _pendingAutoLimit, _pendingManualAccel, _pendingPadSteer;
+    private TimeSpan? _settingsDue;
+
+    private uint _lastThrottled;
+    private bool _abiWarned;
+
+    // Only the newest frame is shown; frames are dropped from the screen when the UI falls behind.
+    private readonly object _frameLock = new();
+    private TelemetryFrame? _latestFrame;
+    private bool _renderQueued;
+    private int _framesReceived, _imagesReceived;
+
+    /// <param name="post">Runs an action on the UI thread, later and in order.</param>
+    /// <param name="appVersion">This application's version, X.Y.Z or X.Y.Z+g&lt;commit&gt;.</param>
+    public DriveSession(DriveState state, ICarNetwork network, Action<Action> post, string appVersion)
+    {
+        State = state;
+        _network = network;
+        _post = post;
+        _appVersion = appVersion;
+        _network.Changed += e => _post(() => OnNetwork(e));
+        _manual.MaxDrive = State.ManualMaxDrive;
+        _manual.PadSteerStrength = State.PadSteerStrength;
+        State.PropertyChanged += (_, e) => OnStateChanged(e.PropertyName);
+    }
+
+    public DriveState State { get; }
+
+    /// <summary>What to check on this system when the car cannot be reached, added to the log after a failed first connection ("" = nothing).</summary>
+    public string ConnectHint { get; init; } = "";
+
+    /// <summary>A frame to show: the frame, and the boxes to draw over its image (UI thread).</summary>
+    public event Action<TelemetryFrame, IReadOnlyList<OverlayBox>>? FrameReady;
+
+    /// <summary>The connection ended: the last image is old (UI thread).</summary>
+    public event Action? ImageStale;
+
+    /// <summary>The marker on the pad, −1..+1 each (x to the right, y up); null while the pad does not drive (UI thread).</summary>
+    public event Action<(double X, double Y)?>? PadMarkerChanged;
+    private (double X, double Y)? _padMarker;
+
+    // --- connection -------------------------------------------------------------------------
+
+    /// <summary>The one connection button: 「接続」, 「中止」 while connecting, 「切断」.</summary>
+    public async Task ToggleConnectionAsync()
+    {
+        if (_connecting is not null)
+        {
+            State.AddLog(State.Phase == LinkPhase.Reconnecting ? "自動再接続を中止しました" : "接続を中止しました");
+            _connecting.Cancel();
+            return;
+        }
+        if (_car is not null)
+        {
+            await CloseAsync();
+            SetIdle();
+            return;
+        }
+        await ConnectAsync();
+    }
+
+    private async Task ConnectAsync()
+    {
+        using var cts = new CancellationTokenSource();
+        _connecting = cts;
+        State.Phase = LinkPhase.Connecting;
+        State.ConnectionState = "接続中…";
+        _lastJoinAsked = null;
+        _lastJoinMessage = null;
+        _lastConnectFailure = null;
+        try
+        {
+            await JoinNetworkAsync(cts.Token);
+            var until = _clock.Elapsed + FirstConnectWindow;
+            while (true)
+            {
+                var (connected, again) = await TryConnectAsync(reconnecting: false, cts.Token);
+                if (connected) return;
+                if (!again || _clock.Elapsed >= until) break;
+                await Task.Delay(1000, cts.Token);
+            }
+            State.AddLog("車に接続できませんでした。車の電源と、スマホの Wi-Fi が車のアクセスポイント（" + State.Ssid + "）につながっているかを確認してください" + ConnectHint);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_connecting, cts)) _connecting = null;
+            if (_car is null && _connecting is null) SetIdle();
+        }
+    }
+
+    /// <summary>Back to 「切断」: nothing is tried any more, and the phone may return to its usual Wi-Fi.</summary>
+    private void SetIdle()
+    {
+        State.Phase = LinkPhase.Disconnected;
+        State.ConnectionState = "切断";
+        _monitor.Reset();   // a loss without a reconnection keeps the note made at the loss
+        if (!_suspended) _network.Release();
+    }
+
+    private async Task JoinNetworkAsync(CancellationToken ct)
+    {
+        if (!State.JoinWifi) return;
+        var mayAsk = _lastJoinAsked is not TimeSpan last || _clock.Elapsed - last >= JoinInterval;
+        var join = await _network.JoinAsync(State.Ssid.Trim(), State.Host.Trim(), mayAsk, ct);
+        if (mayAsk && !join.Ready) _lastJoinAsked = _clock.Elapsed;
+        ct.ThrowIfCancellationRequested();
+        _monitor.PcWifiWatched = _network.Watched;
+        if (join.Message.Length > 0 && join.Message != _lastJoinMessage) State.AddLog(join.Message);
+        _lastJoinMessage = join.Message;
+    }
+
+    /// <summary>One attempt.  Again: the car may answer the next one (it could not be reached, or still holds an old connection).</summary>
+    private async Task<(bool Connected, bool Again)> TryConnectAsync(bool reconnecting, CancellationToken ct)
+    {
+        var car = new CarConnection(State.Host.Trim());
+        car.Log += line => _post(() => State.AddLog(line));
+        car.EventReceived += evt => _post(() => { if (ReferenceEquals(car, _car)) OnCarEvent(evt); });
+        car.FrameReceived += frame => OnFrameReceived(car, frame);
+        car.Disconnected += ex => _post(() => OnDisconnected(car, ex));
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await car.ConnectAsync(ClientName, timeout.Token);
+            ct.ThrowIfCancellationRequested();
+            if (!car.IsConnected) throw new IOException("接続直後に切断されました");
+        }
+        catch (Exception ex)
+        {
+            await car.DisposeAsync();
+            ct.ThrowIfCancellationRequested();
+            var message = ex is OperationCanceledException ? "時間内に応答がありません" : ex.Message;
+            var busy = ex.Message.Contains("busy", StringComparison.Ordinal);
+            var otherProtocol = ex.Message.Contains("unsupported protocol version", StringComparison.Ordinal);
+            if (message != _lastConnectFailure)
+            {
+                State.AddLog((reconnecting ? "再接続できません: " : "接続できません: ") + message);
+                if (otherProtocol)
+                    State.AddLog($"車の本体とこのアプリ（{_appVersion}、制御の通信 protocol {ControlProtocol.Version}）の版が対応していません。同じ Release の SD カードイメージ（または .deb）とアプリを使用してください");
+                if (busy)
+                    State.AddLog(reconnecting
+                        ? $"車は前の接続をまだ閉じていません（受信が途絶えた接続は車が {car.LinkTimeout.TotalSeconds:F0} 秒ほどで閉じます）。再接続を続けます"
+                        : "車にはほかのアプリ（PC の走行管理など）が接続しています。車に接続できるのは 1 台だけです");
+            }
+            _lastConnectFailure = message;
+            return (false, !otherProtocol && (ex is SocketException or OperationCanceledException or TimeoutException));
+        }
+
+        _lastConnectFailure = null;
+        _car = car;
+        if (!reconnecting) _monitor.Connected(car.HelloResult);
+        Interlocked.Exchange(ref _framesReceived, 0);
+        Interlocked.Exchange(ref _imagesReceived, 0);
+        State.Frames = 0;
+        State.Images = 0;
+        _lastThrottled = 0;
+        _abiWarned = false;
+        _connecting = null;
+        State.Phase = LinkPhase.Connected;
+        State.ConnectionState = "接続";
+        await AfterConnectAsync(car, reconnecting);
+        return (true, false);
+    }
+
+    /// <summary>What is asked of the car once connected.  The connection itself is watched by CarConnection: when it is lost meanwhile, OnDisconnected follows.</summary>
+    private async Task AfterConnectAsync(CarConnection car, bool reconnecting)
+    {
+        try
+        {
+            var name = CarConnection.GetString(car.HelloResult, "car") ?? "?";
+            var core = CarConnection.GetString(car.HelloResult, "core_version") ?? "?";
+            State.Car = $"{name}（本体 {core}）";
+            State.AddLog($"車両 {name}, 本体 {core}, このアプリ {_appVersion}");
+            if (core != "?" && !ProductVersion.SameRelease(core, _appVersion))
+                State.AddLog($"警告：車の本体（{core}）とこのアプリ（{_appVersion}）の版が異なります。同じ Release の SD カードイメージ（または .deb）とアプリを使用してください");
+            if (CarConnection.GetString(car.HelloResult, "wifi_ssid") is { Length: > 0 } ssid && ssid != State.Ssid.Trim())
+                State.AddLog($"車のアクセスポイントの名前は {ssid} です（設定は {State.Ssid.Trim()}）");
+            var status = await car.RequestAsync(ControlCodec.GetStatus(car.NextId()), CancellationToken.None);
+            if (!ReferenceEquals(car, _car)) return;
+            if (!status.Ok || status.Result is not JsonElement result)
+            {
+                State.AddLog("状態取得: 拒否 (" + status.Error + ")");
+                return;
+            }
+            ApplyStatus(result);
+            if (reconnecting)
+            {
+                var throttled = result.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var flags) ? flags : 0u;
+                if (_monitor.Reconnected(car.HelloResult, throttled, DateTime.Now) is Diagnosis final) ShowDiagnosis(final, isFinal: true);
+            }
+            if (result.TryGetProperty("estop", out var es) && es.ValueKind == JsonValueKind.True)
+                await ClearCommunicationEStopAsync(CarConnection.GetString(result, "estop_reason") ?? "");
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(car, _car)) State.AddLog("接続後の状態取得に失敗: " + ex.Message);
+        }
+    }
+
+    /// <summary>Closes the connection and puts the controls back to "not connected".</summary>
+    private async Task CloseAsync()
+    {
+        var car = _car;
+        _car = null;
+        SetManualMode(false);
+        State.Mode = "";
+        State.EStopActive = false;
+        State.EStop = "-";
+        _settingsDue = null;
+        _pendingManualMax = _pendingAutoLimit = _pendingManualAccel = _pendingPadSteer = false;
+        State.DriveSettingsEnabled = false;
+        State.DriveSettingsNote = "接続時に車の設定値を取得します";
+        lock (_frameLock) _latestFrame = null;
+        ImageStale?.Invoke();
+        if (car is not null) await car.DisposeAsync();
+    }
+
+    private void OnDisconnected(CarConnection source, Exception? ex)
+    {
+        if (!ReferenceEquals(source, _car)) return;   // closed by the user, or never became the connection
+        var message = ex?.Message ?? "車両側から接続が切断されました";
+        State.AddLog(ex is null ? message : "接続が切断されました: " + message);
+        // The loss began with the last data received (a silent link is found only after the link timeout).
+        _lostAt = DateTime.Now - source.SinceLastReceived;
+        ShowDiagnosis(_monitor.Lost(_lostAt, source.EndKind, message), isFinal: false);
+        _ = LostAsync();
+    }
+
+    private async Task LostAsync()
+    {
+        var cts = new CancellationTokenSource();
+        _connecting = cts;   // set first: the button offers 「中止」 from now on
+        State.Phase = LinkPhase.Reconnecting;
+        State.ConnectionState = "再接続待ち…";
+        await CloseAsync();
+        await ReconnectLoopAsync(cts, "自動で再接続します");
+    }
+
+    private async Task ReconnectLoopAsync(CancellationTokenSource cts, string announcement)
+    {
+        State.AddLog($"{announcement}（{ReconnectInterval.TotalSeconds:F0} 秒ごと。やめるときは「中止」）");
+        _lastConnectFailure = null;
+        _lastJoinMessage = null;
+        _lastJoinAsked = null;
+        var attempt = 0;
+        try
+        {
+            while (true)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                attempt++;
+                State.ConnectionState = $"再接続中…（{attempt} 回目）";
+                await JoinNetworkAsync(cts.Token);
+                if ((await TryConnectAsync(reconnecting: true, cts.Token)).Connected)
+                {
+                    State.AddLog($"再接続しました（{attempt} 回目）");
+                    return;
+                }
+                State.ConnectionState = "再接続待ち…";
+                await Task.Delay(ReconnectInterval, cts.Token);
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_connecting, cts)) _connecting = null;
+            if (_car is null && _connecting is null && !_resume) SetIdle();
+            cts.Dispose();
+        }
+    }
+
+    // --- the application goes to the background and comes back --------------------------------
+
+    /// <summary>
+    /// The application is no longer in front but still visible or about to leave
+    /// (a call, the notification shade, the app switcher): manual driving stops.
+    /// </summary>
+    public void Deactivated() => StopManual("アプリが前面でなくなったため停止");
+
+    /// <summary>
+    /// The application goes to the background.  The system stops its work there
+    /// (the heartbeats would end at any moment), so the connection is closed in
+    /// an orderly way; in manual mode the car brakes at that.  A car in auto mode
+    /// drives on, as without any connection.
+    /// </summary>
+    public async Task SuspendAsync()
+    {
+        if (_suspended) return;
+        _suspended = true;
+        _resume = _car is not null || State.Phase == LinkPhase.Reconnecting;
+        var auto = State.IsAuto;
+        _connecting?.Cancel();
+        if (_car is null) return;
+        State.AddLog("アプリがバックグラウンドに移ったため、車との接続を閉じます（戻ると再接続します）"
+                     + (auto ? "。車は自動モードの走行を続けます" : ""));
+        State.Phase = LinkPhase.Reconnecting;
+        State.ConnectionState = "休止中";
+        await CloseAsync();
+    }
+
+    /// <summary>The application is back in front: a connection closed by <see cref="SuspendAsync"/> is made again.</summary>
+    public async Task ResumeAsync()
+    {
+        if (!_suspended) return;
+        _suspended = false;
+        var resume = _resume;
+        _resume = false;
+        if (_car is not null || _connecting is not null && !_connecting.IsCancellationRequested) return;
+        if (!resume)
+        {
+            if (_connecting is null) SetIdle();
+            return;
+        }
+        var cts = new CancellationTokenSource();
+        _connecting = cts;
+        State.Phase = LinkPhase.Reconnecting;
+        await ReconnectLoopAsync(cts, "アプリに戻ったため再接続します");
+    }
+
+    // --- the phone's Wi-Fi ----------------------------------------------------------------------
+
+    private void OnNetwork(PcWifiEvent e)
+    {
+        if (_car is null && _connecting is null) return;
+        _monitor.OnPcWifi(e);
+        switch (e.Change)
+        {
+            case PcWifiChange.LeftCarNetwork:
+                State.AddLog($"スマホの Wi-Fi が車のネットワーク（{e.Network}）から切断されました");
+                // Without the car's network nothing comes any more: the connection is over now, not after the link timeout.
+                _car?.Abort(new IOException($"スマホの Wi-Fi が車のネットワーク（{e.Network}）から切断されました"));
+                break;
+            case PcWifiChange.BackOnCarNetwork:
+                State.AddLog($"スマホの Wi-Fi が車のネットワーク（{e.Network}）に接続しました");
+                break;
+        }
+    }
+
+    private void ShowDiagnosis(Diagnosis d, bool isFinal)
+    {
+        State.LinkNote = $"{_lostAt:HH:mm:ss} {d.Headline}" + (isFinal ? "" : "（原因は再接続のときに判定します）");
+        State.LinkNoteDetail = string.Join("\n", d.Details);
+        foreach (var line in d.Details.Reverse()) State.AddLog("  " + line);   // the log shows the newest line first
+        State.AddLog((isFinal ? "通信断の診断: " : "通信断: ") + d.Headline);
+    }
+
+    // --- incoming data ----------------------------------------------------------------------------
+
+    private void OnCarEvent(ControlEvent evt)
+    {
+        switch (evt.Event)
+        {
+            case "status":
+                if (evt.Data is JsonElement data) ApplyStatus(data);
+                break;
+            case "estop":
+            {
+                var active = IsTrue(evt.Data, "active");
+                var reason = CarConnection.GetString(evt.Data, "reason") ?? "";
+                ShowEStop(active, reason);
+                State.AddLog(active ? "非常停止 作動: " + Words.EStopReason(reason) : "非常停止 解除");
+                // The event got through, so the car is reachable again: an e-stop the link caused is cleared.
+                if (active) _ = ClearCommunicationEStopAsync(reason);
+                break;
+            }
+            case "activation":
+                State.AddLog(IsTrue(evt.Data, "ok")
+                    ? "切り替え完了: " + CarConnection.GetString(evt.Data, "logic_dir") + " / " + CarConnection.GetString(evt.Data, "pack_dir")
+                    : "切り替え失敗（現行版を継続）: " + CarConnection.GetString(evt.Data, "error"));
+                break;
+            default:
+                State.AddLog("event " + evt.Event);
+                break;
+        }
+    }
+
+    private static bool IsTrue(JsonElement? data, string key) =>
+        data is JsonElement { ValueKind: JsonValueKind.Object } d && d.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private void ShowEStop(bool active, string reason)
+    {
+        State.EStopActive = active;
+        State.EStop = active ? "作動中（" + Words.EStopReason(reason) + "）" : "なし";
+    }
+
+    private void ApplyStatus(JsonElement data)
+    {
+        if (data.ValueKind != JsonValueKind.Object) return;
+        if (CarConnection.GetString(data, "mode") is string mode) SetMode(mode);
+        if (CarConnection.GetString(data, "startup_mode") is string startup) State.StartupMode = Words.Mode(startup);
+        var packVersion = CarConnection.GetString(data, "pack_version");
+        if (CarConnection.GetString(data, "logic_name") is string logic)
+            State.Versions = $"{logic} {CarConnection.GetString(data, "logic_version")}";
+        if (CarConnection.GetString(data, "pack_id") is string packId)
+        {
+            var description = CarConnection.GetString(data, "pack_description") ?? "";
+            State.PackInfo = $"{packId} {packVersion}" + (description.Length > 0 ? " — " + description : "");
+            var capabilities = Strings(data, "pack_capabilities");
+            State.PackCapabilities = capabilities.Count > 0 ? Capability.Describe(capabilities) : "（記載なし）";
+            var scenarios = Strings(data, "pack_scenarios");
+            var parent = CarConnection.GetString(data, "pack_parent") ?? "";
+            State.PackScenarios = (scenarios.Count > 0 ? string.Join(", ", scenarios) : "（記載なし）") + (parent.Length > 0 ? "　元の版: " + parent : "");
+        }
+        if (data.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var throttled)) ApplyThrottled(throttled);
+        if (data.TryGetProperty("aux_names", out _))
+        {
+            _overlay.SetNames(Strings(data, "aux_names"));
+            if (_overlay.Names.Count == 0) State.Detections = "（このロジックは検出結果を出力しません）";
+        }
+        if (data.TryGetProperty("estop", out var es) && es.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            ShowEStop(es.ValueKind == JsonValueKind.True, CarConnection.GetString(data, "estop_reason") ?? "");
+        if (CarConnection.GetString(data, "state_name") is string state) State.LogicState = Words.State(state);
+        if (DriveSettings.TryRead(data, out var settings))
+        {
+            // A change of ours still waiting to be sent wins over what the car reports meanwhile.
+            if (_settingsDue is null) ShowDriveSettings(settings);
+            State.DriveSettingsEnabled = _car is not null;
+            var max = data.TryGetProperty("max_drive_pwm", out var mx) && mx.TryGetInt32(out var m) ? m : RumiCarApi.PwmMax;
+            State.DriveSettingsNote = "車に保存（本体の再起動後も保持）" + (max < RumiCarApi.PwmMax ? $"。最大出力は車の上限 {max}（core.json の max_drive_pwm）まで" : "");
+        }
+    }
+
+    private static List<string> Strings(JsonElement data, string key)
+    {
+        var list = new List<string>();
+        if (!data.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var item in arr.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s) list.Add(s);
+        return list;
+    }
+
+    private void ApplyThrottled(uint throttled)
+    {
+        var text = PowerFlags.Describe(throttled);
+        State.Power = text;
+        _monitor.OnThrottled(throttled);
+        var now = (throttled & PowerFlags.UnderVoltageNow) != 0;
+        var was = (_lastThrottled & PowerFlags.UnderVoltageNow) != 0;
+        if (now && !was) State.AddLog("電源: 車のファームウェアが低電圧を検出しました（" + text + "）");
+        else if (!now && was) State.AddLog("電源: 低電圧が解消しました（" + text + "）");
+        _lastThrottled = throttled;
+    }
+
+    // Telemetry thread.
+    private void OnFrameReceived(CarConnection car, TelemetryFrame frame)
+    {
+        if (!ReferenceEquals(car, Volatile.Read(ref _car))) return;
+        _monitor.OnFrame(frame.Header, DateTime.Now);
+        Interlocked.Increment(ref _framesReceived);
+        if (frame.Jpeg.Length > 0) Interlocked.Increment(ref _imagesReceived);
+        lock (_frameLock)
+        {
+            // A frame without an image does not push one with an image off the screen: the car's loop may be faster than its camera.
+            if (frame.Jpeg.Length == 0 && _latestFrame is { Jpeg.Length: > 0 } waiting)
+                frame = new TelemetryFrame { Header = frame.Header, Jpeg = waiting.Jpeg };
+            _latestFrame = frame;
+            if (_renderQueued) return;
+            _renderQueued = true;
+        }
+        _post(ShowLatestFrame);
+    }
+
+    private void ShowLatestFrame()
+    {
+        TelemetryFrame? frame;
+        lock (_frameLock)
+        {
+            frame = _latestFrame;
+            _latestFrame = null;
+            _renderQueued = false;
+        }
+        if (frame is null || _car is null) return;
+        State.Frames = Volatile.Read(ref _framesReceived);
+        State.Images = Volatile.Read(ref _imagesReceived);
+        var h = frame.Header;
+        if (h.Abi != RumiCarApi.Abi && !_abiWarned)
+        {
+            _abiWarned = true;
+            State.AddLog($"警告：車の送るデータの形式（ABI {h.Abi}）がこのアプリ（ABI {RumiCarApi.Abi}）と異なります。車の本体とアプリを同じ Release にしてください"
+                         + (h.Abi is RumiCarApi.AbiWithTofCutOff or RumiCarApi.AbiWithoutSteerStrength ? $"（ToF の値は車が {RumiCarApi.TofMaxMmAbi4} mm で打ち切っています）" : "（表示の値は正しくありません）"));
+        }
+        State.Tof = string.Join(" / ", h.TofMm.Select(RumiCarApi.TofText));
+        State.LogicState = h.StateName.Length > 0 ? Words.State(h.StateName) : h.State.ToString();
+        State.Command = RumiCarApi.CommandText(h.Steer, h.SteerPwm, h.DriveDir, h.DrivePwm);
+        State.LogicCommand = RumiCarApi.CommandText(h.LogicSteer, h.LogicSteerPwm, (h.Flags & 0x2) != 0 ? RumiCarApi.Brake : h.LogicDriveDir, h.LogicDrivePwm);   // FAULT flag: braked
+        if (h.Mode.Length > 0 && h.Mode != State.Mode) SetMode(h.Mode);
+        if (h.EStop != State.EStopActive) ShowEStop(h.EStop, "");
+        if (h.Throttled != _lastThrottled) ApplyThrottled(h.Throttled);
+        var aux = AuxFormat1.Decode(h);
+        if (aux is not null || _overlay.Names.Count > 0) State.Detections = _overlay.Describe(aux);
+        if (!State.ShowImage) return;
+        FrameReady?.Invoke(frame, State.ShowOverlay ? _overlay.Boxes(aux, h.ImageWidth, h.ImageHeight) : Array.Empty<OverlayBox>());
+    }
+
+    // --- commands -------------------------------------------------------------------------------
+
+    private async Task SendAsync(Func<CarConnection, ControlRequest> build, string description)
+    {
+        var car = _car;
+        if (car is null) return;
+        try
+        {
+            var r = await car.RequestAsync(build(car), CancellationToken.None);
+            State.AddLog(r.Ok ? $"{description}: OK" : $"{description}: 拒否 ({r.Error})");
+        }
+        catch (Exception ex)
+        {
+            State.AddLog($"{description}: 失敗 ({ex.Message})");
+        }
+    }
+
+    public Task SetModeAsync(string mode) => SendAsync(car => ControlCodec.SetMode(car.NextId(), mode), "モード " + Words.Mode(mode));
+
+    /// <summary>「非常停止」: the car brakes until 「解除」; the pad has to be pressed again after that.</summary>
+    public Task EStopAsync()
+    {
+        _manual.Stop();
+        return SendAsync(car => ControlCodec.EStop(car.NextId()), "非常停止");
+    }
+
+    public async Task EStopClearAsync()
+    {
+        _manual.Stop();
+        _manualSent = null;   // the car dropped the manual command with the e-stop
+        await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
+    }
+
+    /// <summary>
+    /// An e-stop that the communication caused (heartbeat, disconnected) is cleared
+    /// as soon as the car is reachable again; the car moves only on a new touch of
+    /// the pad.  An e-stop that was asked for is never cleared here (docs 6.2).
+    /// </summary>
+    private async Task ClearCommunicationEStopAsync(string reason)
+    {
+        if (reason != "heartbeat" && reason != "disconnected") return;
+        var car = _car;
+        if (car is null || _autoClearing) return;
+        _autoClearing = true;
+        try
+        {
+            _manual.Stop();
+            var r = await car.RequestAsync(ControlCodec.EStopClear(car.NextId()), CancellationToken.None);
+            if (!r.Ok)
+            {
+                State.AddLog("非常停止の自動解除: 拒否 (" + r.Error + ")");
+                return;
+            }
+            _manual.Stop();
+            _manualSent = null;
+            State.AddLog($"通信が回復したため、非常停止（{Words.EStopReason(reason)}）を自動で解除しました。手動の操作は停止から再開します（パッドを押し直してください）");
+        }
+        catch (Exception ex)
+        {
+            if (car.IsConnected) State.AddLog("非常停止の自動解除: 失敗 (" + ex.Message + ")");
+        }
+        finally
+        {
+            _autoClearing = false;
+        }
+    }
+
+    // --- manual driving (docs 6.2) ------------------------------------------------------------------
+
+    private void SetMode(string mode)
+    {
+        State.Mode = mode;
+        SetManualMode(mode == DriveMode.Manual);
+    }
+
+    /// <summary>Entering or leaving manual mode starts from "stopped, centred" in either case.</summary>
+    private void SetManualMode(bool on)
+    {
+        if (on == _manualMode) return;
+        _manualMode = on;
+        _manual.Stop();
+        _manualSent = null;
+        State.ManualEnabled = on;
+        if (!on) State.ManualStatus = "手動モードで操作可能";
+        ManualTick();
+    }
+
+    /// <param name="x">−1 (left edge) .. +1 (right edge)</param>
+    /// <param name="y">−1 (bottom edge) .. +1 (top edge)</param>
+    public void PadDown(double x, double y)
+    {
+        if (!_manualMode) return;
+        _manual.PadDown(x, y);
+        ManualTick();
+    }
+
+    public void PadMove(double x, double y)
+    {
+        if (!_manual.Dragging) return;
+        _manual.PadMove(x, y);
+        ManualTick();
+    }
+
+    /// <summary>The finger is off the pad (or the system took the touch away): the car stops.</summary>
+    public void PadUp()
+    {
+        if (!_manual.Dragging) return;
+        _manual.PadUp();
+        ManualTick();
+    }
+
+    private void StopManual(string why)
+    {
+        if (!_manualMode) return;
+        var moving = _manual.Command(_clock.ElapsedMilliseconds).DrivePwm != 0;
+        _manual.Stop();
+        if (moving) State.AddLog("手動操作: " + why);
+        ManualTick();
+    }
+
+    /// <summary>To be called every <see cref="TickInterval"/>: sends the manual command when it changed, and the settings when they are due.</summary>
+    public void Tick()
+    {
+        ManualTick();
+        if (_settingsDue is TimeSpan due && _clock.Elapsed >= due)
+        {
+            _settingsDue = null;
+            _ = SendDriveSettingsAsync();
+        }
+    }
+
+    private void ManualTick()
+    {
+        if (!_manualMode)
+        {
+            ShowPadMarker(null);
+            return;
+        }
+        var cmd = _manual.Command(_clock.ElapsedMilliseconds);
+        State.ManualStatus = (State.EStopActive ? "非常停止中のため車は動きません（「解除」で再開）　" : "")
+                             + RumiCarApi.CommandText(cmd.Steer, cmd.SteerPwm, cmd.DriveDir, cmd.DrivePwm);
+        var share = Math.Min(1.0, Math.Abs(cmd.SignedDrive) / (double)Math.Max(1, _manual.MaxDrive));
+        var y = cmd.SignedDrive == 0 ? 0.0 : Math.Sign(cmd.SignedDrive) * (ManualInput.DriveDeadZone + share * (1.0 - ManualInput.DriveDeadZone));
+        ShowPadMarker((cmd.SignedSteer * (1.0 + ManualInput.SteerEnter) / 2.0, y));   // x: the middle of the left / right zone
+        var key = (cmd.Steer, cmd.SteerPwm, cmd.DriveDir, cmd.DrivePwm);
+        if (_manualSent == key || _manualSending || _car is null) return;
+        _ = SendManualAsync(_car, key);
+    }
+
+    private void ShowPadMarker((double X, double Y)? marker)
+    {
+        if (marker == _padMarker) return;
+        _padMarker = marker;
+        PadMarkerChanged?.Invoke(marker);
+    }
+
+    private async Task SendManualAsync(CarConnection car, (int Steer, int SteerPwm, int DriveDir, int DrivePwm) c)
+    {
+        _manualSending = true;
+        try
+        {
+            var r = await car.RequestAsync(ControlCodec.ManualDrive(car.NextId(), c.Steer, c.SteerPwm, c.DriveDir, c.DrivePwm), CancellationToken.None);
+            if (!r.Ok) State.AddLog("手動操作: 拒否 (" + r.Error + ")");
+            _manualSent = c;   // a refused command is not sent again until it changes
+        }
+        catch (Exception ex)
+        {
+            // While connected, the same command is sent again on the next tick; a lost
+            // connection is handled by the reconnection (the command starts from stopped).
+            if (car.IsConnected) State.AddLog("手動操作の送信失敗: " + ex.Message);
+            _manualSent = null;
+            return;
+        }
+        finally
+        {
+            _manualSending = false;
+        }
+        ManualTick();   // the finger may have moved on while the request was out
+    }
+
+    // --- drive settings (docs 5.2) --------------------------------------------------------------------
+
+    private void OnStateChanged(string? name)
+    {
+        switch (name)
+        {
+            case nameof(DriveState.ManualMaxDrive): _manual.MaxDrive = State.ManualMaxDrive; break;
+            case nameof(DriveState.PadSteerStrength): _manual.PadSteerStrength = State.PadSteerStrength; break;
+            case nameof(DriveState.ShowImage): if (!State.ShowImage) ImageStale?.Invoke(); return;
+        }
+        if (_applyingSettings || !State.DriveSettingsEnabled) return;
+        switch (name)
+        {
+            case nameof(DriveState.ManualMaxDrive): _pendingManualMax = true; break;
+            case nameof(DriveState.AutoLimit): _pendingAutoLimit = true; break;
+            case nameof(DriveState.ManualAccel): _pendingManualAccel = true; break;
+            case nameof(DriveState.PadSteerStrength): _pendingPadSteer = true; break;
+            default: return;
+        }
+        _settingsDue = _clock.Elapsed + SettingsDelay;
+    }
+
+    /// <summary>Shows the car's settings on the controls without sending them back.</summary>
+    private void ShowDriveSettings(DriveSettings s)
+    {
+        _applyingSettings = true;
+        try
+        {
+            State.ManualMaxDrive = s.ManualMaxPwm;
+            State.AutoLimit = s.AutoLimit;
+            State.ManualAccel = s.ManualAccelPwmPerS;
+            State.PadSteerStrength = s.PadSteerStrength;
+        }
+        finally
+        {
+            _applyingSettings = false;
+        }
+    }
+
+    private async Task SendDriveSettingsAsync()
+    {
+        var car = _car;
+        int? manualMax = _pendingManualMax ? State.ManualMaxDrive : null;
+        int? autoLimit = _pendingAutoLimit ? State.AutoLimit : null;
+        int? accel = _pendingManualAccel ? State.ManualAccel : null;
+        bool? padSteer = _pendingPadSteer ? State.PadSteerStrength : null;
+        _pendingManualMax = _pendingAutoLimit = _pendingManualAccel = _pendingPadSteer = false;
+        if (car is null || manualMax is null && autoLimit is null && accel is null && padSteer is null) return;
+        try
+        {
+            var r = await car.RequestAsync(ControlCodec.SetDriveSettings(car.NextId(), manualMax, autoLimit, accel, padSteer), CancellationToken.None);
+            if (!r.Ok) { State.AddLog("走行の設定: 拒否 (" + r.Error + ")"); return; }
+            if (r.Result is not JsonElement res || !DriveSettings.TryRead(res, out var applied)) return;
+            var parts = new List<string>();
+            if (manualMax is not null) parts.Add($"手動の最大出力 {applied.ManualMaxPwm}");
+            if (autoLimit is not null) parts.Add($"自動の最大出力 {applied.AutoLimit}");
+            if (accel is not null) parts.Add($"手動の加速 {DriveSettings.AccelText(applied.ManualAccelPwmPerS)}");
+            if (padSteer is not null) parts.Add("パッドの操舵の強さ " + (applied.PadSteerStrength ? "横位置に比例" : "常に 255"));
+            State.AddLog("走行の設定を車に保存しました: " + string.Join("、", parts));
+            if (_settingsDue is null && ReferenceEquals(car, _car)) ShowDriveSettings(applied);   // the caps as the car clamped them (max_drive_pwm)
+        }
+        catch (Exception ex)
+        {
+            State.AddLog("走行の設定の送信失敗: " + ex.Message);
+        }
+    }
+}

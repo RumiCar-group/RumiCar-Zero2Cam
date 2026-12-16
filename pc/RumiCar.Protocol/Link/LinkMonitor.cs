@@ -25,6 +25,9 @@ public sealed class LinkMonitor
     /// <summary>The PC's Wi-Fi is watched (WLAN notifications arrive): the absence of an event means something.</summary>
     public bool PcWifiWatched { get; set; }
 
+    /// <summary>What the words call the Wi-Fi of the device that runs the drive manager (<see cref="LinkLoss.DeviceWifi"/>).</summary>
+    public string DeviceWifi { get; init; } = LinkLoss.PcWifiName;
+
     /// <summary>A loss waiting for the reconnect that completes its diagnosis.</summary>
     public bool HasPendingLoss
     {
@@ -79,6 +82,7 @@ public sealed class LinkMonitor
                 ThrottledBefore = _throttled,
                 LastDrive = _history.Snapshot(),
                 PcWifiWatched = PcWifiWatched,
+                DeviceWifi = DeviceWifi,
             };
             loss.PcWifi.AddRange(_recentWifi.Where(e => e.At >= at - LinkDiagnosis.WifiLookBack));
             _pending = loss;

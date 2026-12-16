@@ -21,3 +21,6 @@ TestResults/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Car stand (mobile)
+mobile/car-stand/build/

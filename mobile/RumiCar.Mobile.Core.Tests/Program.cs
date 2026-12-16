@@ -1,0 +1,215 @@
+// DriveSession (the mobile drive manager without its screens) against the real
+// rumicar-core of mobile/car-stand, over TCP on 127.0.0.1.  What the car does is
+// read where the car writes it: the duty in its PWM files.
+// Usage: RumiCar.Mobile.Core.Tests <work directory of mobile/car-stand/run.sh> <repository root>
+using System.Diagnostics;
+using RumiCar.Mobile.Core;
+using RumiCar.Mobile.Core.Tests;
+using RumiCar.Protocol.Control;
+using RumiCar.Protocol.Link;
+
+var work = Path.GetFullPath(args[0]);
+var root = Path.GetFullPath(args[1]);
+var failures = 0;
+var ui = new UiThread();
+
+ui.Run(async () =>
+{
+    using var car = new Car(work, root);
+    car.SetThrottled("0");
+    car.Start();
+
+    var network = new Network();
+    var state = new DriveState { Host = "127.0.0.1" };
+    var session = new DriveSession(state, network, ui.Post, "0.8.0");
+    var frames = 0;
+    IReadOnlyList<OverlayBox> boxes = [];
+    var stale = 0;
+    (double X, double Y)? marker = null;
+    session.FrameReady += (f, b) => { if (f.Jpeg.Length > 0) { frames++; boxes = b; } };
+    session.ImageStale += () => stale++;
+    session.PadMarkerChanged += m => marker = m;
+    var ticking = true;
+    var ticker = TickAsync();
+
+    async Task TickAsync()
+    {
+        while (ticking)
+        {
+            session.Tick();
+            await Task.Delay(DriveSession.TickInterval);
+        }
+    }
+
+    async Task Check(string what, Func<bool> condition, double seconds = 3)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (clock.Elapsed.TotalSeconds > seconds)
+            {
+                Console.WriteLine("FAIL " + what + $"  [mode {state.Mode}, {state.ConnectionState}, estop {state.EStop}, drive {car.Drive}, {state.ManualStatus}]");
+                failures++;
+                return;
+            }
+            await Task.Delay(20);
+        }
+        Console.WriteLine($"OK   {what} ({clock.Elapsed.TotalSeconds:F2} s)");
+    }
+
+    // True for the whole time given.
+    async Task Holds(string what, Func<bool> condition, double seconds)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            if (!condition())
+            {
+                Console.WriteLine("FAIL " + what + $"  [after {clock.Elapsed.TotalSeconds:F2} s; mode {state.Mode}, estop {state.EStop}, drive {car.Drive}]");
+                failures++;
+                return;
+            }
+            await Task.Delay(20);
+        }
+        Console.WriteLine("OK   " + what);
+    }
+
+    bool Logged(string text) => state.Log.Any(l => l.Contains(text, StringComparison.Ordinal));
+    bool Forward() { var (f, r) = car.Drive; return f > r + 0.1; }
+
+    Console.WriteLine("--- connection");
+    await session.ToggleConnectionAsync();
+    await Check("connected", () => state.Connected && state.Mode == DriveMode.RecordOnly);
+    await Check("the car's network was asked for", () => network.Joins == 1 && network.LastSsid == "RumiCar");
+    await Check("images arrive", () => frames > 20);
+    await Check("status shown", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal) && state.Tof.EndsWith("-3 範囲外", StringComparison.Ordinal) && state.EStop == "なし");
+    await Check("detector boxes: red on its cell, green on its cell", () =>
+        boxes.Any(b => b is { Color: OverlayColor.Red, Width: < 100 }) && boxes.Any(b => b is { Color: OverlayColor.Green, Width: < 100 }));
+    await Check("record_only: the motors stand", () => car.Stopped);
+
+    Console.WriteLine("--- manual driving");
+    session.PadDown(0, 1);
+    await Holds("the pad does nothing outside manual mode", () => car.Stopped && marker is null, 0.5);
+    await session.SetModeAsync(DriveMode.Manual);
+    await Check("manual mode", () => state.ManualEnabled);
+    session.PadDown(0, 1);
+    await Check("pad up: forward at the cap 153/255", () => car.Drive is var (f, r) && Math.Abs(f - r - 153 / 255.0) < 0.01);
+    await Check("marker at the top", () => marker is { X: 0, Y: > 0.99 });
+    session.PadMove(-0.9, -1);
+    await Check("pad down left: reverse, RC_steer(LEFT)", () => car.Drive is var (f, r) && r > f + 0.1 && state.Command.StartsWith("RC_steer(LEFT)", StringComparison.Ordinal));
+    session.PadUp();
+    await Check("released: the car stops", () => car.Stopped && state.Command.StartsWith("RC_steer(CENTER)", StringComparison.Ordinal), 0.5);
+
+    Console.WriteLine("--- emergency stop");
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    await session.EStopAsync();
+    await Check("e-stop: the car brakes", () => car.Stopped && state.EStopActive, 0.5);
+    session.PadMove(0, 0.9);
+    await Holds("the finger still on the pad does not drive", () => car.Stopped, 0.5);
+    await Holds("an e-stop that was asked for stays", () => state.EStopActive, 1.5);
+    await session.EStopClearAsync();
+    await Check("cleared", () => !state.EStopActive);
+    await Holds("the car stands until the pad is pressed again", () => car.Stopped, 0.5);
+    session.PadDown(0, 1);
+    await Check("drives on a new press", Forward);
+
+    Console.WriteLine("--- the application loses the front, then goes to the background");
+    session.Deactivated();
+    await Check("deactivated: the car stops", () => car.Stopped, 0.5);
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    await session.SuspendAsync();
+    await Check("background: connection closed, the car stops", () => car.Stopped && !state.Connected, 1);
+    await Check("the car saw the end in manual mode", () => car.Log.Any(l => l.Contains("PC disconnected in manual mode", StringComparison.Ordinal)));
+    await Task.Delay(1000);
+    await session.ResumeAsync();
+    await Check("back: connected again, the link's e-stop cleared", () => state.Connected && state.IsManual && !state.EStopActive && Logged("自動で解除しました"), 5);
+    await Holds("the car stands", () => car.Stopped, 0.5);
+    session.PadDown(0, 1);
+    await Check("drives on a new press", Forward);
+    session.PadUp();
+
+    Console.WriteLine("--- drive settings");
+    state.ManualMaxDrive = 100;
+    state.PadSteerStrength = true;
+    await Check("saved on the car", () => Logged("手動の最大出力 100、パッドの操舵の強さ 横位置に比例"));
+    session.PadDown(0.5, 1);
+    await Check("the new cap and the steering strength", () => car.Drive is var (f, r) && Math.Abs(f - r - 100 / 255.0) < 0.01 && state.Command.StartsWith("RC_steer(RIGHT, 128)", StringComparison.Ordinal));
+    session.PadUp();
+
+    Console.WriteLine("--- the core is killed and started again while driving");
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    car.Signal("KILL");
+    car.WaitForExit();
+    await Check("the loss is noticed", () => state.Phase == LinkPhase.Reconnecting, 1);
+    await Task.Delay(2500);
+    car.Start();
+    await Check("connected again by itself", () => state.Connected, 8);
+    await Check("the cause", () => state.LinkNote.Contains("異常終了し、自動で再起動していました", StringComparison.Ordinal));
+    await Check("the settings the car kept", () => state.ManualMaxDrive == 100 && state.PadSteerStrength);
+    await Check("the car is in its start-up mode and stands", () => state.IsRecordOnly && car.Stopped);
+
+    Console.WriteLine("--- the car falls silent (frozen) and returns");
+    await session.SetModeAsync(DriveMode.Manual);
+    car.SetThrottled("50005");
+    await Check("under-voltage shown", () => state.Power.Contains("低電圧（現在）", StringComparison.Ordinal));
+    car.Signal("STOP");
+    await Check("silence ends the connection", () => state.Phase == LinkPhase.Reconnecting, 7);
+    await Check("what was known at the loss", () => state.LinkNoteDetail.Contains("低電圧（現在）", StringComparison.Ordinal) && state.LinkNoteDetail.Contains("スマホの Wi-Fi は", StringComparison.Ordinal));
+    car.Signal("CONT");
+    await Check("connected again, e-stop cleared", () => state.Connected && state.IsManual && !state.EStopActive, 15);
+    await Check("the cause", () => state.LinkNote.Contains("車は動作を続け、スマホの Wi-Fi も接続したまま", StringComparison.Ordinal));
+    car.SetThrottled("0");
+
+    Console.WriteLine("--- the phone leaves the car's Wi-Fi");
+    network.Raise(PcWifiChange.LeftCarNetwork);
+    await Check("the connection is over at once", () => Logged("接続が切断されました: スマホの Wi-Fi が"), 0.5);
+    await Check("connected again", () => state.Connected, 5);
+    await Check("the cause", () => state.LinkNote.Contains("スマホの Wi-Fi が車のネットワークから切断されていました", StringComparison.Ordinal));
+
+    Console.WriteLine("--- a second phone");
+    var otherState = new DriveState { Host = "127.0.0.1" };
+    var other = new DriveSession(otherState, new Network(), ui.Post, "0.8.0");
+    await other.ToggleConnectionAsync();
+    await Check("is refused and told why", () => otherState.Phase == LinkPhase.Disconnected && otherState.Log.Any(l => l.Contains("1 台だけ", StringComparison.Ordinal)));
+    await Holds("the first one stays connected", () => state.Connected, 1);
+
+    Console.WriteLine("--- auto mode drives on without the phone");
+    await session.SetModeAsync(DriveMode.Auto);
+    await Check("auto", () => state.IsAuto);
+    await session.SuspendAsync();
+    await Check("said so", () => Logged("車は自動モードの走行を続けます"));
+    await session.ResumeAsync();
+    await Check("connected again, still auto", () => state.Connected && state.IsAuto, 5);
+
+    Console.WriteLine("--- giving up and disconnecting");
+    car.Signal("KILL");
+    car.WaitForExit();
+    await Check("reconnecting", () => state.Phase == LinkPhase.Reconnecting, 1);
+    await Task.Delay(1000);
+    var released = network.Releases;
+    await session.ToggleConnectionAsync();
+    await Check("given up", () => state.Idle && network.Releases == released + 1, 1);
+    var connecting = session.ToggleConnectionAsync();
+    await Task.Delay(500);
+    car.Start();
+    await connecting;
+    await Check("a car that comes up while connecting is found", () => state.Connected, 1);
+    await session.ToggleConnectionAsync();
+    await Check("disconnected", () => state.Idle && stale > 0 && !state.DriveSettingsEnabled && state.Mode == "");
+    await Holds("and not connected again by itself", () => state.Idle, 3);
+
+    ticking = false;
+    await ticker;
+    if (failures > 0)
+    {
+        Console.WriteLine("--- log, newest first");
+        foreach (var l in state.Log) Console.WriteLine(l);
+        Console.WriteLine("--- car");
+        foreach (var l in car.Log) Console.WriteLine(l);
+    }
+});
+Console.WriteLine(failures == 0 ? "all checks passed" : $"{failures} checks failed");
+return failures == 0 ? 0 : 1;

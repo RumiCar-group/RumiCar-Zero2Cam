@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>RumiCar.Mobile.Core</RootNamespace>
+    <Description>The drive manager for iPhone and Android without its screens: connection, reconnection, modes, manual driving, drive settings.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\pc\RumiCar.Protocol\RumiCar.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:core="clr-namespace:RumiCar.Mobile.Core;assembly=RumiCar.Mobile.Core"
+             x:Class="RumiCar.Mobile.MainPage"
+             x:DataType="core:DriveState"
+             BackgroundColor="{StaticResource Window}"
+             SafeAreaEdges="Container">
+    <Grid x:Name="Root" Padding="12,8" RowSpacing="8" RowDefinitions="Auto,Auto,*">
+
+        <!-- Always in reach: connection and emergency stop (laid out by Arrange) -->
+        <Grid x:Name="Header" Grid.Row="0" ColumnSpacing="8" RowSpacing="8">
+            <Label x:Name="ConnectionLabel" Text="{Binding ConnectionState}" AutomationId="connection" FontAttributes="Bold" FontSize="15"
+                   VerticalOptions="Center" LineBreakMode="TailTruncation"/>
+            <Button x:Name="ConnectButton" Text="{Binding ConnectText}" AutomationId="connect" Style="{StaticResource Primary}" Clicked="OnConnectClicked"/>
+            <Button x:Name="EStopButton" Text="非常停止" AutomationId="estop" Style="{StaticResource Danger.Button}" IsEnabled="{Binding Connected}" Pressed="OnEStopPressed"/>
+            <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding Connected}" Clicked="OnEStopClearClicked"/>
+        </Grid>
+
+        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+            <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" Clicked="OnTabClicked"/>
+            <Button Grid.Column="1" Text="状態" AutomationId="tab-status" Clicked="OnTabClicked"/>
+            <Button Grid.Column="2" Text="設定" AutomationId="tab-settings" Clicked="OnTabClicked"/>
+            <Button Grid.Column="3" Text="ログ" AutomationId="tab-log" Clicked="OnTabClicked"/>
+        </Grid>
+
+        <!-- 走行: image, modes, pad (laid out by Arrange) -->
+        <Grid x:Name="DriveView" Grid.Row="2" RowSpacing="8" ColumnSpacing="10">
+            <GraphicsView x:Name="Camera" AutomationId="camera" SemanticProperties.Description="車のカメラの画像"/>
+            <Grid x:Name="DriveControls" RowDefinitions="Auto,Auto,*" RowSpacing="6">
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                    <Button Grid.Column="0" Text="自動" AutomationId="mode-auto" IsEnabled="{Binding Connected}" Clicked="OnModeAutoClicked">
+                        <Button.Triggers>
+                            <DataTrigger TargetType="Button" Binding="{Binding IsAuto}" Value="True">
+                                <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
+                                <Setter Property="TextColor" Value="White"/>
+                            </DataTrigger>
+                        </Button.Triggers>
+                    </Button>
+                    <Button Grid.Column="1" Text="手動" AutomationId="mode-manual" IsEnabled="{Binding Connected}" Clicked="OnModeManualClicked">
+                        <Button.Triggers>
+                            <DataTrigger TargetType="Button" Binding="{Binding IsManual}" Value="True">
+                                <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
+                                <Setter Property="TextColor" Value="White"/>
+                            </DataTrigger>
+                        </Button.Triggers>
+                    </Button>
+                    <Button Grid.Column="2" Text="収録のみ" AutomationId="mode-record" IsEnabled="{Binding Connected}" Clicked="OnModeRecordClicked">
+                        <Button.Triggers>
+                            <DataTrigger TargetType="Button" Binding="{Binding IsRecordOnly}" Value="True">
+                                <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
+                                <Setter Property="TextColor" Value="White"/>
+                            </DataTrigger>
+                        </Button.Triggers>
+                    </Button>
+                </Grid>
+                <Label Grid.Row="1" Text="{Binding ManualStatus}" AutomationId="manual-status" Style="{StaticResource Muted.Label}" LineBreakMode="TailTruncation" MaxLines="1"/>
+                <GraphicsView x:Name="Pad" Grid.Row="2" AutomationId="pad" SemanticProperties.Description="手動走行のパッド。上で前進、下で後退、左右で操舵。離すと停止"
+                              StartInteraction="OnPadStart" DragInteraction="OnPadDrag" EndInteraction="OnPadEnd" CancelInteraction="OnPadCancel"/>
+            </Grid>
+        </Grid>
+
+        <!-- 状態 -->
+        <ScrollView x:Name="StatusView" Grid.Row="2" IsVisible="False">
+            <VerticalStackLayout Spacing="10">
+                <Border Style="{StaticResource Card}" BackgroundColor="{StaticResource DangerSoft}" IsVisible="{Binding HasLinkNote}">
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="前回の通信断" Style="{StaticResource Section}"/>
+                        <Label Text="{Binding LinkNote}" AutomationId="link-note"/>
+                        <Label Text="{Binding LinkNoteDetail}" Style="{StaticResource Muted.Label}"/>
+                    </VerticalStackLayout>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="車の状態" Style="{StaticResource Section}"/>
+                        <VerticalStackLayout><Label Text="車両" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Car}" AutomationId="car"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="モード" Style="{StaticResource Muted.Label}"/><Label Text="{Binding ModeText}" AutomationId="mode"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="非常停止" Style="{StaticResource Muted.Label}"/><Label Text="{Binding EStop}" AutomationId="estop-state"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="判断状態" Style="{StaticResource Muted.Label}"/><Label Text="{Binding LogicState}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="ToF 左 / 中 / 右 [mm]" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Tof}" AutomationId="tof"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="モーター出力" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Command}" AutomationId="command"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="ロジックの判断" Style="{StaticResource Muted.Label}"/><Label Text="{Binding LogicCommand}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="検出" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Detections}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="電源" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Power}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="受信フレーム数" Style="{StaticResource Muted.Label}"/><Label Text="{Binding FramesText}" AutomationId="frames"/></VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="使用中の版" Style="{StaticResource Section}"/>
+                        <VerticalStackLayout><Label Text="ロジック" Style="{StaticResource Muted.Label}"/><Label Text="{Binding Versions}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="判断データ" Style="{StaticResource Muted.Label}"/><Label Text="{Binding PackInfo}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="対応機能" Style="{StaticResource Muted.Label}"/><Label Text="{Binding PackCapabilities}"/></VerticalStackLayout>
+                        <VerticalStackLayout><Label Text="学習元" Style="{StaticResource Muted.Label}"/><Label Text="{Binding PackScenarios}"/></VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- 設定 -->
+        <ScrollView x:Name="SettingsView" Grid.Row="2" IsVisible="False">
+            <VerticalStackLayout Spacing="10">
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="走行の設定" Style="{StaticResource Section}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="手動の最大出力"/>
+                            <Label Grid.Column="1" Text="{Binding ManualMaxDrive}" FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider Maximum="255" Minimum="26" Value="{Binding ManualMaxDrive}" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="manual-max"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="手動の加速"/>
+                            <Label Grid.Column="1" Text="{Binding ManualAccelText}" FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider Maximum="1020" Minimum="0" Value="{Binding ManualAccel}" IsEnabled="{Binding DriveSettingsEnabled}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="自動の最大出力"/>
+                            <Label Grid.Column="1" Text="{Binding AutoLimit}" FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider Maximum="255" Minimum="0" Value="{Binding AutoLimit}" IsEnabled="{Binding DriveSettingsEnabled}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="パッドの横位置で操舵の強さを変える" VerticalOptions="Center"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding PadSteerStrength}" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="pad-steer"/>
+                        </Grid>
+                        <Label Text="{Binding DriveSettingsNote}" Style="{StaticResource Muted.Label}"/>
+                        <Label Style="{StaticResource Muted.Label}" Text="{Binding StartupMode, StringFormat='起動時のモード: {0}'}"/>
+                    </VerticalStackLayout>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="表示" Style="{StaticResource Section}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="画像を表示" VerticalOptions="Center"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding ShowImage}"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="判断を重ねる" VerticalOptions="Center"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding ShowOverlay}"/>
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="接続" Style="{StaticResource Section}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="接続時に車の Wi-Fi へつなぐ" VerticalOptions="Center"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding JoinWifi}" IsEnabled="{Binding Idle}" AutomationId="join-wifi"/>
+                        </Grid>
+                        <Label Text="車の Wi-Fi の名前（SSID）" Style="{StaticResource Muted.Label}"/>
+                        <Entry Text="{Binding Ssid}" IsEnabled="{Binding Idle}" AutomationId="ssid" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                        <Label Text="車のアドレス" Style="{StaticResource Muted.Label}"/>
+                        <Entry Text="{Binding Host}" IsEnabled="{Binding Idle}" AutomationId="host" Keyboard="Url" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                        <Label x:Name="VersionLabel" Style="{StaticResource Muted.Label}"/>
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- ログ, newest first -->
+        <CollectionView x:Name="LogView" Grid.Row="2" IsVisible="False" ItemsSource="{Binding Log}" AutomationId="log">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <Label Text="{Binding .}" FontSize="13" Padding="0,3"/>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
+</ContentPage>

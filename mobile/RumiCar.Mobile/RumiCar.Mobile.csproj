@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- iPhone builds need a Mac; Linux and Windows build the Android application only. -->
+    <TargetFrameworks>net10.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('osx'))">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>RumiCarDriveManager.Mobile</AssemblyName>
+    <RootNamespace>RumiCar.Mobile</RootNamespace>
+    <SatelliteResourceLanguages>en;ja</SatelliteResourceLanguages>
+
+    <ApplicationTitle>RumiCar 走行管理</ApplicationTitle>
+    <ApplicationId>com.rumicar.drivemanager</ApplicationId>
+    <!-- Product version = that of the car and the PC application (docs 7.3).  A build that is not a release gets +g<commit> from CI. -->
+    <Version>0.8.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <!-- X.Y.Z as X*10000 + Y*100 + Z: the stores need a whole number that grows. -->
+    <ApplicationVersion>$([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[0]), 10000)), $([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[1]), 100)), $(Version.Split('.')[2])))))</ApplicationVersion>
+
+    <!-- The wire formats (RumiCar.Protocol) are serialised with System.Text.Json by reflection. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+    <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>   <!-- WifiNetworkSpecifier -->
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <CodesignEntitlements>Platforms/iOS/Entitlements.plist</CodesignEntitlements>
+    <!-- Everything is compiled ahead of time; the interpreter covers what System.Text.Json instantiates at run time. -->
+    <MtouchInterpreter>-all</MtouchInterpreter>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <MauiIcon Include="Resources/AppIcon/appicon.svg" ForegroundFile="Resources/AppIcon/appiconfg.svg" Color="#1F3864" />
+    <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#1F3864" BaseSize="128,128" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RumiCar.Mobile.Core/RumiCar.Mobile.Core.csproj" />
+  </ItemGroup>
+
+</Project>

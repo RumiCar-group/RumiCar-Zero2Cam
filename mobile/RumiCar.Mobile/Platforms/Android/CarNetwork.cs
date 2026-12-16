@@ -1,0 +1,144 @@
+using System.Net;
+using Android.Content;
+using Android.Net;
+using Android.Net.Wifi;
+using RumiCar.Mobile.Core;
+using RumiCar.Protocol.Link;
+
+namespace RumiCar.Mobile;
+
+/// <summary>
+/// Android: a Wi-Fi without internet, like the car's access point, does not
+/// become the default network, so connections to the car would go out over the
+/// mobile network.  The application's connections are therefore bound to the
+/// car's Wi-Fi: one the phone is already on (it has a route to the car), or one
+/// asked for with WifiNetworkSpecifier (the system shows its own dialog).
+/// </summary>
+internal sealed class CarNetwork : ICarNetwork
+{
+    public const string ConnectHint = "";
+
+    /// <summary>The user may need a while for the system's dialog; after that the system itself gives up.</summary>
+    private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(40);
+
+    private readonly ConnectivityManager _manager =
+        (ConnectivityManager)Android.App.Application.Context.GetSystemService(Context.ConnectivityService)!;
+    private readonly object _lock = new();
+    private Callback? _callback;   // registered while the car's network is asked for or used
+    private Network? _bound;
+    private string _ssid = "";
+
+    public bool Watched { get { lock (_lock) return _bound is not null; } }
+    public event Action<PcWifiEvent>? Changed;
+
+    public async Task<NetworkJoin> JoinAsync(string ssid, string host, bool mayAsk, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (_bound is not null && ssid == _ssid) return new NetworkJoin(true, "");
+        }
+        Drop();
+        _ssid = ssid;
+        if (FindJoined(host) is Network joined)
+        {
+            // Followed from now on: its loss ends the connection.
+            var wifi = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!;
+            var watch = new Callback(this);
+            lock (_lock)
+            {
+                _callback = watch;
+                Bind(joined);
+            }
+            _manager.RegisterNetworkCallback(wifi, watch);
+            return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+        }
+        if (!mayAsk) return new NetworkJoin(false, "");
+        if (ssid.Length == 0) return new NetworkJoin(false, "車の Wi-Fi の名前（SSID）が設定されていません");
+
+        var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
+        var request = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.SetNetworkSpecifier(specifier)!.Build()!;
+        var callback = new Callback(this);
+        lock (_lock) _callback = callback;
+        _manager.RequestNetwork(request, callback, (int)JoinTimeout.TotalMilliseconds);
+        try
+        {
+            if (await callback.Result.Task.WaitAsync(ct)) return new NetworkJoin(true, $"スマホを車の Wi-Fi（{ssid}）に接続しました");
+        }
+        catch (System.OperationCanceledException)
+        {
+            Drop();
+            throw;
+        }
+        Drop();
+        return new NetworkJoin(false, $"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
+    }
+
+    public void Release() => Drop();
+
+    private void Drop()
+    {
+        Callback? callback;
+        lock (_lock)
+        {
+            callback = _callback;
+            _callback = null;
+            _bound = null;
+        }
+        _manager.BindProcessToNetwork(null);
+        if (callback is not null) _manager.UnregisterNetworkCallback(callback);
+    }
+
+    /// <summary>A Wi-Fi the phone is on that has the car's address in its own subnet.</summary>
+    private Network? FindJoined(string host)
+    {
+        if (!IPAddress.TryParse(host, out var address)) return null;
+        using var target = Java.Net.InetAddress.GetByAddress(address.GetAddressBytes());
+#pragma warning disable CA1422   // getAllNetworks: the callback that replaces it answers only after a while
+        foreach (var network in _manager.GetAllNetworks())
+#pragma warning restore CA1422
+        {
+            if (_manager.GetNetworkCapabilities(network)?.HasTransport(TransportType.Wifi) != true) continue;
+            foreach (var route in _manager.GetLinkProperties(network)?.Routes ?? [])
+                if (!route.IsDefaultRoute && route.Matches(target)) return network;
+        }
+        return null;
+    }
+
+    private void Bind(Network network)
+    {
+        _bound = network;
+        _manager.BindProcessToNetwork(network);
+    }
+
+    private sealed class Callback(CarNetwork owner) : ConnectivityManager.NetworkCallback
+    {
+        /// <summary>The answer to a request: joined, or not.</summary>
+        public TaskCompletionSource<bool> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _lost;
+
+        public override void OnAvailable(Network network)
+        {
+            lock (owner._lock)
+            {
+                // After a loss the next JoinAsync looks for the network again, with a callback of its own.
+                if (owner._callback != this || _lost) return;
+                if (owner._bound is null) owner.Bind(network);
+            }
+            Result.TrySetResult(true);
+        }
+
+        public override void OnUnavailable() => Result.TrySetResult(false);
+
+        public override void OnLost(Network network)
+        {
+            lock (owner._lock)
+            {
+                if (owner._callback != this || owner._bound is null || !owner._bound.Equals(network)) return;
+                owner._bound = null;
+                _lost = true;
+            }
+            owner._manager.BindProcessToNetwork(null);
+            owner.Changed?.Invoke(new PcWifiEvent(DateTime.Now, PcWifiChange.LeftCarNetwork, owner._ssid, ""));
+        }
+    }
+}

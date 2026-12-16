@@ -85,6 +85,9 @@ public sealed class LinkLoss
     public IReadOnlyList<DriveSample> LastDrive { get; init; } = Array.Empty<DriveSample>();
     /// <summary>The PC's Wi-Fi was being watched (WLAN notifications); without it, the absence of events says nothing.</summary>
     public bool PcWifiWatched { get; init; }
+    /// <summary>What the words call the Wi-Fi of the device that runs the drive manager (the mobile application says 「スマホの Wi-Fi」).</summary>
+    public string DeviceWifi { get; init; } = PcWifiName;
+    public const string PcWifiName = "PC の Wi-Fi";
     /// <summary>What the PC's Wi-Fi did from <see cref="LinkDiagnosis.WifiLookBack"/> before the loss until the reconnect.</summary>
     public List<PcWifiEvent> PcWifi { get; } = new();
 }
@@ -163,12 +166,12 @@ public static class LinkDiagnosis
         {
             if (moved is not null)
             {
-                headline = $"PC の Wi-Fi が別のネットワーク（{moved.Network}）に切り替わっていました";
-                details.Add("Windows はインターネットに接続できないネットワークから、自動で別のネットワークへ切り替えることがあります（README 10 章）");
+                headline = $"{loss.DeviceWifi} が別のネットワーク（{moved.Network}）に切り替わっていました";
+                if (loss.DeviceWifi == LinkLoss.PcWifiName) details.Add("Windows はインターネットに接続できないネットワークから、自動で別のネットワークへ切り替えることがあります（README 10 章）");
             }
             else if (left)
             {
-                headline = "PC の Wi-Fi が車のネットワークから切断されていました（車は動作を続けていました）";
+                headline = $"{loss.DeviceWifi} が車のネットワークから切断されていました（車は動作を続けていました）";
                 details.Add("車の電波が届かなかった、または車の Wi-Fi（アクセスポイント）が一時的に止まった可能性があります");
             }
             else if (loss.End == LinkEnd.Refused)
@@ -177,13 +180,13 @@ public static class LinkDiagnosis
             }
             else if (loss.PcWifiWatched)
             {
-                headline = "車は動作を続け、PC の Wi-Fi も接続したままで、通信だけが途絶えました";
+                headline = $"車は動作を続け、{loss.DeviceWifi} も接続したままで、通信だけが途絶えました";
                 details.Add("電波の途切れ（距離・障害物・混信）、または車の Wi-Fi の一時的な停止の可能性があります");
             }
             else
             {
                 headline = "車は動作を続けていました（通信だけが途絶えました）";
-                details.Add("PC の Wi-Fi の状態は監視できませんでした");
+                details.Add($"{loss.DeviceWifi} の状態は監視できませんでした");
             }
             AddUnderVoltageDuring(loss, throttledAfter, details);
             if (moved is null) AddWifi(loss, reconnectedAt, details, afterReconnect: true);
@@ -208,13 +211,13 @@ public static class LinkDiagnosis
             switch (e.Change)
             {
                 case PcWifiChange.LeftCarNetwork:
-                    details.Add($"{when} PC の Wi-Fi が車のネットワークから切断されました{reason}");
+                    details.Add($"{when} {loss.DeviceWifi} が車のネットワークから切断されました{reason}");
                     break;
                 case PcWifiChange.MovedToOtherNetwork:
-                    details.Add($"{when} PC の Wi-Fi が {e.Network} に接続しました");
+                    details.Add($"{when} {loss.DeviceWifi} が {e.Network} に接続しました");
                     break;
                 case PcWifiChange.BackOnCarNetwork:
-                    if (afterReconnect) details.Add($"{when} PC の Wi-Fi が車のネットワークに戻りました");
+                    if (afterReconnect) details.Add($"{when} {loss.DeviceWifi} が車のネットワークに戻りました");
                     break;
                 case PcWifiChange.ConnectFailed:
                     if (afterReconnect) details.Add($"{when} 車のネットワークへの接続に失敗しました{reason}");
@@ -222,7 +225,7 @@ public static class LinkDiagnosis
             }
         }
         if (!afterReconnect && loss.PcWifiWatched && !events.Any(e => e.Change is PcWifiChange.LeftCarNetwork or PcWifiChange.MovedToOtherNetwork))
-            details.Add("PC の Wi-Fi は車のネットワークに接続したままでした");
+            details.Add($"{loss.DeviceWifi} は車のネットワークに接続したままでした");
     }
 
     private static void AddPowerBefore(LinkLoss loss, List<string> details)
