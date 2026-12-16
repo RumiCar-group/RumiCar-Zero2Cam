@@ -36,7 +36,7 @@
                 <Setter Property="StrokeShape" Value="RoundRectangle 8"/>
                 <Setter Property="Padding" Value="14"/>
             </Style>
-            <Style TargetType="Button">
+            <Style x:Key="Base.Button" TargetType="Button">
                 <Setter Property="BackgroundColor" Value="{StaticResource Surface}"/>
                 <Setter Property="TextColor" Value="{StaticResource Text}"/>
                 <Setter Property="BorderColor" Value="{StaticResource Line}"/>
@@ -59,12 +59,13 @@
                     </VisualStateGroupList>
                 </Setter>
             </Style>
-            <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style TargetType="Button" BasedOn="{StaticResource Base.Button}"/>
+            <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Base.Button}">
                 <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
                 <Setter Property="TextColor" Value="White"/>
                 <Setter Property="BorderWidth" Value="0"/>
             </Style>
-            <Style x:Key="Danger.Button" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style x:Key="Danger.Button" TargetType="Button" BasedOn="{StaticResource Base.Button}">
                 <Setter Property="BackgroundColor" Value="{StaticResource Danger}"/>
                 <Setter Property="TextColor" Value="White"/>
                 <Setter Property="BorderWidth" Value="0"/>
