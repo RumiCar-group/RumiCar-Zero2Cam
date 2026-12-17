@@ -105,6 +105,7 @@ def touch(action, x, y):
 
 def main():
     adb("wait-for-device")
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
     adb("uninstall", PACKAGE, check=False)
     adb("install", "-r", apk)
     adb("logcat", "-c", check=False)
@@ -112,14 +113,14 @@ def main():
     find("connect", wait=90)
     picture("01-start")
 
-    # The address of the stand, and no Wi-Fi switching (the stand is on the device's normal network).
+    # The address of the stand.  「接続時に車の Wi-Fi へつなぐ」 stays on: the emulator's Wi-Fi has the
+    # route to it, so it is found and used as the car's network.
     time.sleep(3)   # the first seconds after the start are slow on an emulator
     tap("tab-settings")
     find("手動の最大出力")
     adb("shell", "input", "swipe", "500", "1500", "500", "300", "300")
     time.sleep(1)
     picture("02-settings")
-    tap("join-wifi")
     _, (x1, y1, x2, y2) = find("host")
     adb("shell", "input", "tap", str(x2 - 20), str((y1 + y2) // 2))
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
@@ -179,6 +180,17 @@ def main():
     touch("DOWN", cx, y1 + 10)
     check("drives on a new press", lambda: drive() > 0.3)
     touch("UP", cx, y1 + 10)
+
+    # The phone loses the car's Wi-Fi while driving (an emulator has the mobile network besides).
+    touch("DOWN", cx, y1 + 10)
+    check("driving", lambda: drive() > 0.3)
+    adb("shell", "svc", "wifi", "disable")
+    check("Wi-Fi lost: the car stops", lambda: drive() == 0, 3)
+    touch("UP", cx, y1 + 10)
+    check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 3)
+    picture("06-wifi-lost")
+    adb("shell", "svc", "wifi", "enable")
+    check("Wi-Fi back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 60)
 
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "1")
