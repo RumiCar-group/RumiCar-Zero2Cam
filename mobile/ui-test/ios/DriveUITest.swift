@@ -81,7 +81,7 @@ final class DriveUITest: XCTestCase {
             run = condition(v) ? run + 1 : 0
             most = max(most, run)
         }
-        return false
+        return most
     }
 
     /// The pad drives as expected, and never the other way.  Up to three presses: on a busy Mac the application may be
