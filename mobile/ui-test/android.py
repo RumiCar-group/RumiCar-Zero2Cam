@@ -298,6 +298,10 @@ def main():
     check("the application is still running", lambda: pid != "", 0)
 
     # An e-stop outlives the application, which the system may end at any time in the background.
+    tap("connect")
+    check("connected once more", lambda: shown("connection") == "接続済み", 20)
+    wifi_lost()
+    check("no connection", lambda: (shown("connection") or "").startswith("再接続"), 8)
     tap("estop")
     check("e-stop without a connection: waits to be sent", lambda: shown("estop") == "停止を送信待ち", 5)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -305,6 +309,7 @@ def main():
     adb("shell", "am", "kill", PACKAGE)
     time.sleep(2)
     check("ended by the system", lambda: adb("shell", "pidof", PACKAGE, check=False).strip() == "", 5)
+    wifi_ready()
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     find("connect", wait=90)
     check("started again: still waits to be sent", lambda: shown("estop") == "停止を送信待ち", 5)
