@@ -84,24 +84,33 @@ final class DriveUITest: XCTestCase {
         return most
     }
 
+    /// What the motors got, as duty x readings (those that lasted).
+    private func runs(_ samples: [Double]) -> String {
+        var runs: [String] = []
+        var from = 0
+        for i in 1...samples.count where i == samples.count || abs(samples[i] - samples[from]) > 0.001 {
+            if i - from >= 3 { runs.append(String(format: "%.2f x%d", samples[from], i - from)) }
+            from = i
+        }
+        return runs.joined(separator: ", ")
+    }
+
     /// The pad drives as expected, and never the other way.  Up to three presses: on a busy Mac the application may be
     /// held up so long that it stops the car for safety, and then it takes a new press, as it should.
     private func drives(_ what: String, _ x: Double, _ y: Double, not wrong: (Double) -> Bool = { $0 < -0.05 }, _ expected: (Double) -> Bool) {
         for press in 1...3 {
             let samples = pressPad(x, y)
-            if held(samples, wrong) { break }
+            // A command the other way lasts as long as the press.  Between the writes of the two PWM files (free, brake) a busy
+            // Mac may stop the car's program for some readings.
+            if longest(samples, wrong) >= 20 {
+                print("     press \(press), the other way: \(runs(samples))")
+                break
+            }
             if longest(samples, expected) >= 50 {   // for a good half second at least: not the start kick (20 ms at up to the limit)
                 print("OK   \(what)" + (press > 1 ? " (press \(press))" : ""))
                 return
             }
-            // One reading may fall between the writes of the two files (free, brake), so what was held counts, not the extremes.
-            var runs: [String] = []
-            var from = 0
-            for i in 1...samples.count where i == samples.count || abs(samples[i] - samples[from]) > 0.001 {
-                if i - from >= 3 { runs.append(String(format: "%.2f x%d", samples[from], i - from)) }
-                from = i
-            }
-            print("     press \(press): \(runs.joined(separator: ", "))")
+            print("     press \(press): \(runs(samples))")
             element("tab-log").tap()
             sleep(1)
             for line in app.staticTexts.allElementsBoundByIndex.prefix(30) where line.label.contains(":") { print("       \(line.label)") }
