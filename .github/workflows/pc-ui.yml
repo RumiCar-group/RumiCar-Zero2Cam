@@ -1,0 +1,42 @@
+name: pc-ui
+on:
+  push:
+    branches: ['diag/pc-ui*']
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build pc/RumiCar.DriveManager/RumiCar.DriveManager.csproj -c Release -o out
+      - uses: Vampire/setup-wsl@v5
+        with:
+          distribution: Ubuntu-24.04
+          additional-packages: cmake g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev python3 git
+      - name: Car stand
+        shell: wsl-bash {0}
+        run: |
+          set -e
+          cp -r "$(wslpath "$GITHUB_WORKSPACE" 2>/dev/null || pwd)" /root/repo
+          cd /root/repo && sh mobile/car-stand/run.sh --build-only /root/stand && ls /root/stand
+        env:
+          WSLENV: GITHUB_WORKSPACE/p
+      - name: The window against the car
+        shell: pwsh
+        run: |
+          pip install -q pywinauto pillow
+          $env:PYTHONUTF8 = "1"
+          python pc-ui/ui.py
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
