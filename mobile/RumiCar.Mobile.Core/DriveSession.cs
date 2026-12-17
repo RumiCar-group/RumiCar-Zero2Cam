@@ -4,6 +4,7 @@ using System.Text.Json;
 using RumiCar.Protocol;
 using RumiCar.Protocol.Control;
 using RumiCar.Protocol.Link;
+using RumiCar.Protocol.Recording;
 using RumiCar.Protocol.Telemetry;
 
 namespace RumiCar.Mobile.Core;
@@ -75,6 +76,11 @@ public sealed class DriveSession
     private bool _pendingManualMax, _pendingAutoLimit, _pendingManualAccel, _pendingPadSteer;
     private TimeSpan? _settingsDue;
 
+    // Recording runs on the telemetry thread, so that every frame is written also when the screen falls behind.
+    private readonly object _writerLock = new();
+    private SessionWriter? _writer;
+    private JsonElement? _lastStatus;
+
     private static readonly TimeSpan FramesLagBehind = TimeSpan.FromSeconds(1);
     private TimeSpan _toldAt;                       // the last status or e-stop from the control channel
 
@@ -111,6 +117,15 @@ public sealed class DriveSession
 
     /// <summary>What to check on this system when the car cannot be reached, added to the log after a failed first connection ("" = nothing).</summary>
     public string ConnectHint { get; init; } = "";
+
+    /// <summary>The folder for the recordings (its "sessions" folder, docs 6.3).</summary>
+    public required string DataRoot { get; init; }
+
+    /// <summary>The folder being recorded into, null when not recording.</summary>
+    public string? RecordingDirectory => _writer?.Directory;
+
+    /// <summary>A recording has begun or ended: the list of recordings has changed (UI thread).</summary>
+    public event Action? RecordingsChanged;
 
     /// <summary>An image to show: its frame, and the boxes to draw over it (UI thread).</summary>
     public event Action<TelemetryFrame, IReadOnlyList<OverlayBox>>? FrameReady;
@@ -180,6 +195,7 @@ public sealed class DriveSession
         State.Phase = LinkPhase.Disconnected;
         State.ConnectionState = "切断";
         _monitor.Reset();   // a loss without a reconnection keeps the note made at the loss
+        _keepRecording = false;
         if (!_suspended) _network.Release();
     }
 
@@ -260,8 +276,10 @@ public sealed class DriveSession
         _lastThrottled = 0;
         _abiWarned = false;
         _connecting = null;
+        _lastStatus = null;
         State.Phase = LinkPhase.Connected;
         State.ConnectionState = "接続済み";
+        if (State.AutoRecord || _keepRecording) StartRecording();
         await AfterConnectAsync(car, reconnecting);
         return (true, TimeSpan.Zero);
     }
@@ -289,6 +307,14 @@ public sealed class DriveSession
                 return;
             }
             ApplyStatus(result);
+            try
+            {
+                lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                State.AddLog("収録の説明を書けません: " + ex.Message);   // a full phone: the connection goes on
+            }
             if (reconnecting)
             {
                 var throttled = result.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var flags) ? flags : 0u;
@@ -306,6 +332,7 @@ public sealed class DriveSession
     /// <summary>Closes the connection and puts the controls back to "not connected".</summary>
     private async Task CloseAsync()
     {
+        StopRecording();
         _closing = true;
         var car = _car;
         _car = null;
@@ -402,6 +429,7 @@ public sealed class DriveSession
     {
         if (_suspended) return;
         _suspended = true;
+        _suspendedAt = _clock.Elapsed;
         _resume = _car is not null || State.Phase == LinkPhase.Reconnecting;
         var auto = State.IsAuto;
         _connecting?.Cancel();
@@ -418,6 +446,7 @@ public sealed class DriveSession
     {
         if (!_suspended) return;
         _suspended = false;
+        if (_clock.Elapsed - _suspendedAt > KeepRecordingFor) _keepRecording = false;
         var resume = _resume;
         _resume = false;
         if (_car is not null || _connecting is not null && !_connecting.IsCancellationRequested) return;
@@ -503,6 +532,7 @@ public sealed class DriveSession
     private void ApplyStatus(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object) return;
+        _lastStatus = data;
         _toldAt = _clock.Elapsed;
         if (CarConnection.GetString(data, "mode") is string mode) SetMode(mode);
         if (CarConnection.GetString(data, "startup_mode") is string startup) State.StartupMode = Words.Mode(startup);
@@ -566,6 +596,7 @@ public sealed class DriveSession
         _monitor.OnFrame(frame.Header, DateTime.Now);
         Interlocked.Increment(ref _framesReceived);
         if (frame.Jpeg.Length > 0) Interlocked.Increment(ref _imagesReceived);
+        Record(frame);
         lock (_frameLock)
         {
             _latestFrame = frame;
@@ -615,6 +646,96 @@ public sealed class DriveSession
         var of = image.Header;
         _shownAt = _clock.Elapsed;
         FrameReady?.Invoke(image, State.ShowOverlay ? _overlay.Boxes(AuxFormat1.Decode(of), of.ImageWidth, of.ImageHeight) : Array.Empty<OverlayBox>());
+    }
+
+    // --- recording (docs 6.3) -----------------------------------------------------------------------
+
+    // 「収録開始」 was pressed: after an interruption another recording begins with the connection, until 「収録停止」 or 「切断」.
+    private bool _keepRecording;
+    private TimeSpan _suspendedAt;
+
+    /// <summary>After this long in the background a recording does not go on by itself: the user has done something else.</summary>
+    private static readonly TimeSpan KeepRecordingFor = TimeSpan.FromMinutes(10);
+
+    /// <summary>「収録開始」 / 「収録停止」.</summary>
+    public void ToggleRecording()
+    {
+        if (State.Recording) StopRecording();
+        else if (_car is not null) StartRecording();
+        _keepRecording = State.Recording;
+    }
+
+    private SessionInfo SessionDescription() => SessionInfo.FromStatus(_lastStatus, State.Scenario, State.Note,
+        CarConnection.GetString(_car?.HelloResult, "car") ?? "", CarConnection.GetString(_car?.HelloResult, "core_version") ?? "",
+        ClientName + " " + _appVersion);
+
+    private void StartRecording()
+    {
+        if (_writer is not null) return;
+        try
+        {
+            // The folder's name carries the car's: only characters that Windows takes as well, where the recording is going.
+            var name = new string((CarConnection.GetString(_car?.HelloResult, "car") ?? "").Select(c => c < ' ' || "<>:\"/\\|?*".Contains(c) ? '-' : c).ToArray()).Trim(' ', '.');
+            if (name.Length == 0) name = CarDefaults.Ssid;
+            // The folder is named by the second: after a quick reconnection that name may be taken by the recording before, which must stay.
+            var started = DateTimeOffset.Now;
+            while (Directory.Exists(Path.Combine(Recordings.SessionsFolder(DataRoot), $"{name}_{started.ToUniversalTime():yyyyMMdd-HHmmss}"))) started = started.AddSeconds(1);
+            var writer = new SessionWriter(DataRoot, name, started, SessionDescription());
+            lock (_writerLock) _writer = writer;
+            State.Recording = true;
+            State.RecordingStatus = "収録中: " + Path.GetFileName(writer.Directory);
+            RecordingsChanged?.Invoke();
+            State.AddLog("収録開始: " + Path.GetFileName(writer.Directory) + (State.Scenario.Trim().Length > 0 ? "（シナリオ: " + State.Scenario.Trim() + "）" : "（シナリオ未設定）"));
+        }
+        catch (Exception ex)
+        {
+            State.RecordingStatus = "収録不可: " + ex.Message;
+            State.AddLog("収録の開始に失敗: " + ex.Message);
+        }
+    }
+
+    // Telemetry thread.
+    private void Record(TelemetryFrame frame)
+    {
+        try
+        {
+            lock (_writerLock) _writer?.Write(frame);
+        }
+        catch (Exception ex)
+        {
+            // A full phone, for example: what was written so far stays.
+            _post(() =>
+            {
+                if (!State.Recording) return;
+                State.AddLog("収録エラー、収録を停止します: " + ex.Message);
+                _keepRecording = false;
+                StopRecording();
+            });
+        }
+    }
+
+    private void StopRecording()
+    {
+        SessionWriter? writer;
+        lock (_writerLock)
+        {
+            writer = _writer;
+            _writer = null;
+        }
+        if (writer is null) return;
+        try
+        {
+            writer.Dispose();
+            if (writer.FramesWritten == 0) Directory.Delete(writer.Directory, recursive: true);   // a connection that ended at once
+        }
+        catch (Exception ex)
+        {
+            State.AddLog("収録の終了処理に失敗: " + ex.Message);
+        }
+        State.Recording = false;
+        State.RecordingStatus = $"停止（直前の収録: {writer.FramesWritten} フレーム、画像 {writer.ImagesWritten} 枚）";
+        State.AddLog($"収録停止: {writer.FramesWritten} フレーム（画像 {writer.ImagesWritten} 枚）, 欠落 {writer.SequenceGaps} 回");
+        RecordingsChanged?.Invoke();
     }
 
     // --- commands -------------------------------------------------------------------------------

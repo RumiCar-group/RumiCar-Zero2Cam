@@ -17,7 +17,11 @@ public partial class App : Application
     {
         InitializeComponent();
         var state = LoadState();
-        _session = new DriveSession(state, new CarNetwork(), MainThread.BeginInvokeOnMainThread, Version) { ConnectHint = CarNetwork.ConnectHint };
+        _session = new DriveSession(state, new CarNetwork(), MainThread.BeginInvokeOnMainThread, Version)
+        {
+            ConnectHint = CarNetwork.ConnectHint,
+            DataRoot = DataFolder.Open(),
+        };
         state.PropertyChanged += (_, e) =>
         {
             SaveState(state, e.PropertyName);
@@ -53,6 +57,8 @@ public partial class App : Application
         JoinWifi = Preferences.Default.Get(nameof(DriveState.JoinWifi), true),
         ShowImage = Preferences.Default.Get(nameof(DriveState.ShowImage), true),
         ShowOverlay = Preferences.Default.Get(nameof(DriveState.ShowOverlay), true),
+        AutoRecord = Preferences.Default.Get(nameof(DriveState.AutoRecord), false),
+        Scenario = Preferences.Default.Get(nameof(DriveState.Scenario), ""),
         // Not a setting, but it has to outlive the application: the system may end it in the background.
         EStopRequested = Preferences.Default.Get(nameof(DriveState.EStopRequested), false),
     };
@@ -65,6 +71,8 @@ public partial class App : Application
             case nameof(DriveState.Ssid): Preferences.Default.Set(name, state.Ssid); break;
             case nameof(DriveState.JoinWifi): Preferences.Default.Set(name, state.JoinWifi); break;
             case nameof(DriveState.ShowImage): Preferences.Default.Set(name, state.ShowImage); break;
+            case nameof(DriveState.AutoRecord): Preferences.Default.Set(name, state.AutoRecord); break;
+            case nameof(DriveState.Scenario): Preferences.Default.Set(name, state.Scenario); break;
             case nameof(DriveState.ShowOverlay): Preferences.Default.Set(name, state.ShowOverlay); break;
             case nameof(DriveState.EStopRequested): Preferences.Default.Set(name, state.EStopRequested); break;
         }

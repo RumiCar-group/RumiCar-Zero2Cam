@@ -48,6 +48,11 @@ public sealed class DriveState : INotifyPropertyChanged
     private bool _padSteerStrength;
     private bool _driveSettingsEnabled;
     private string _driveSettingsNote = "接続時に車の設定値を取得します";
+    private bool _autoRecord;
+    private bool _recording;
+    private string _recordingStatus = "停止";
+    private string _scenario = "";
+    private string _note = "";
     private string _linkNote = "";
     private string _linkNoteDetail = "";
 
@@ -149,6 +154,15 @@ public sealed class DriveState : INotifyPropertyChanged
     public bool PadSteerStrength { get => _padSteerStrength; set => Set(ref _padSteerStrength, value); }
     public bool DriveSettingsEnabled { get => _driveSettingsEnabled; set => Set(ref _driveSettingsEnabled, value); }
     public string DriveSettingsNote { get => _driveSettingsNote; set => Set(ref _driveSettingsNote, value); }
+
+    /// <summary>Start a recording with every connection.  Off at first: a phone has less room than a PC.</summary>
+    public bool AutoRecord { get => _autoRecord; set => Set(ref _autoRecord, value); }
+    public bool Recording { get => _recording; set { if (Set(ref _recording, value)) OnPropertyChanged(nameof(RecordText)); } }
+    public string RecordText => _recording ? "収録停止" : "収録開始";
+    public string RecordingStatus { get => _recordingStatus; set => Set(ref _recordingStatus, value); }
+    /// <summary>Scenario name written into the next recording's session.json.</summary>
+    public string Scenario { get => _scenario; set => Set(ref _scenario, value); }
+    public string Note { get => _note; set => Set(ref _note, value); }
 
     /// <summary>Why the last connection was lost, in one line ("" = no loss yet).</summary>
     public string LinkNote { get => _linkNote; set { if (Set(ref _linkNote, value)) OnPropertyChanged(nameof(HasLinkNote)); } }
