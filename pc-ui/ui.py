@@ -4,11 +4,11 @@ from PIL import ImageGrab
 D = "Ubuntu-24.04"
 fails = []
 os.makedirs("pictures", exist_ok=True)
-def wsl(cmd, **k): return subprocess.run(["wsl", "-d", D, "-u", "root", "bash", "-c", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", **k).stdout
+def wsl(cmd, **k): return subprocess.run(["wsl", "-d", D, "-u", "root", "-e", "bash", "-c", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", **k).stdout
 car = None
 def start_car():
     global car
-    car = subprocess.Popen(["wsl", "-d", D, "-u", "root", "bash", "-c", "cd /root/repo && RUMICAR_STAND_IMAGE=/root/repo/car/tests/data/vision/frame.ppm exec /root/stand/core/rumicar-core-stand /root/stand/core.json >> /root/stand.log 2>&1"])
+    car = subprocess.Popen(["wsl", "-d", D, "-u", "root", "-e", "bash", "-c", "cd /root/repo && RUMICAR_STAND_IMAGE=/root/repo/car/tests/data/vision/frame.ppm exec /root/stand/core/rumicar-core-stand /root/stand/core.json >> /root/stand.log 2>&1"])
 def sig(s): wsl(f"pkill -{s} -f rumicar-core-stand")
 def drive():
     for _ in range(20):
@@ -17,7 +17,7 @@ def drive():
             a, b, c, d = map(int, v)
             return a / b - c / d
         except (ValueError, ZeroDivisionError): pass
-    return None
+    return float("nan")
 def picture(n):
     im = ImageGrab.grab(); im.save(f"pictures/{n}.png"); im.thumbnail((1100, 800)); b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=55)
     print(f"PICTURE {n} {base64.b64encode(b.getvalue()).decode()}", flush=True)
