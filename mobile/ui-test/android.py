@@ -127,6 +127,8 @@ def wifi_lost():
 
 def main():
     adb("wait-for-device")
+    # An emulator reaches this computer over its mobile network as well; a phone never reaches the car that way.
+    adb("shell", "svc", "data", "disable")
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
     wifi_ready()
     adb("uninstall", PACKAGE, check=False)
