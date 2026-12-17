@@ -12,7 +12,7 @@ def start_car():
 def sig(s): wsl(f"pkill -{s} -f rumicar-core-stand")
 def drive():
     for _ in range(20):
-        v = wsl("cd /root/stand/pwmchip; cat pwm0/duty_cycle pwm0/period pwm1/duty_cycle pwm1/period").split()
+        v = wsl("cd /root/stand/pwmchip; for f in pwm0/duty_cycle pwm0/period pwm1/duty_cycle pwm1/period; do cat $f; echo; done").split()
         try:
             a, b, c, d = map(int, v)
             return a / b - c / d
@@ -44,8 +44,14 @@ def launch():
     win.wait("visible", 60)
 def button(name): return win.child_window(title=name, control_type="Button").wrapper_object()
 def texts(): return [t.window_text() for t in win.descendants(control_type="Text")]
-def estop(): return next((t for t in texts() if t.startswith("非常停止: ")), "?")
-def state(): return next((t for t in texts() if t in ("切断", "接続", "接続中…", "再接続待ち…") or t.startswith("再接続中")), "?")
+def found(get):
+    for _ in range(8):
+        v = get()
+        if v != "?": return v
+        time.sleep(.05)
+    return "?"
+def estop(): return found(lambda: next((t for t in texts() if t.startswith("非常停止: ")), "?"))
+def state(): return found(lambda: next((t for t in texts() if t in ("切断", "接続", "接続中…", "再接続待ち…") or t.startswith("再接続中")), "?"))
 def enabled(n): return button(n).is_enabled()
 def standing(): return abs(drive()) < 0.02
 def key(k, down): keyboard.send_keys("{%s %s}" % (k, "down" if down else "up"))
