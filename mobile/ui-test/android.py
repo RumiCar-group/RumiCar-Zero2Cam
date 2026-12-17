@@ -79,6 +79,15 @@ def shown(name):
     return next((n.get("text") for n in seen if n.get("resource-id", "").split("/")[-1] == name), None)
 
 
+def press_connect():
+    """「接続」.  Android's question about the Wi-Fi may come up at any moment and take the touch: answered, and pressed again."""
+    for _ in range(4):
+        time.sleep(2)
+        if shown("connection") != "切断":
+            return
+        tap("connect")
+
+
 def tap(name):
     _, (x1, y1, x2, y2) = find(name)
     tap_at((x1, y1, x2, y2))
@@ -117,6 +126,7 @@ def check(what, condition, wait=5.0):
         if time.time() - start > wait:
             print(f"FAIL {what} (drive {drive():.2f})", flush=True)
             failures.append(what)
+            picture(f"98-failure-{len(failures)}")
             return
         time.sleep(0.02)
 
@@ -178,7 +188,11 @@ def main():
     adb("wait-for-device")
     # As with the car's access point: the Wi-Fi has no internet, so the mobile network is the phone's default one.
     # (An emulator reaches this computer over that one as well, which a phone never does with the car: see over_wifi.)
-    adb("root")
+    for _ in range(5):   # right after the start the connection may still be closed once
+        if "cannot run as root" in adb("root", check=False) or adb("shell", "id", "-u", check=False).strip() == "0":
+            break
+        time.sleep(3)
+        adb("wait-for-device")
     time.sleep(3)
     adb("wait-for-device")
     for port in ("80", "443"):   # the system's check for internet fails on the Wi-Fi only
@@ -316,7 +330,7 @@ def main():
     check("the application is still running", lambda: pid != "", 0)
 
     # An e-stop outlives the application, which the system may end at any time in the background.
-    tap("connect")
+    press_connect()
     check("connected once more", lambda: shown("connection") == "接続済み", 20)
     wifi_lost()
     check("no connection", lambda: (shown("connection") or "").startswith("再接続"), 8)
@@ -331,7 +345,7 @@ def main():
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     find("connect", wait=90)
     check("started again: still waits to be sent", lambda: shown("estop") == "停止を送信待ち", 5)
-    tap("connect")
+    press_connect()
     check("sent with the connection", lambda: shown("estop") == "非常停止中", 20)
     tap("estop-clear")
     check("cleared", lambda: shown("estop") == "非常停止", 5)
