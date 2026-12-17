@@ -97,7 +97,7 @@ internal sealed class Network : ICarNetwork
 {
     public bool Watched => true;
     public event Action<PcWifiEvent>? Changed;
-    public int Joins, Releases;
+    public int Joins, Releases, Doubts;
     public string LastSsid = "";
     public string? Problem;
 
@@ -109,6 +109,7 @@ internal sealed class Network : ICarNetwork
         return Task.FromResult(new NetworkJoin(true, ""));
     }
 
+    public void Doubt() => Doubts++;
     public void Release() => Releases++;
     public void Raise(PcWifiChange change) => Changed?.Invoke(new PcWifiEvent(DateTime.Now, change, LastSsid, ""));
 }

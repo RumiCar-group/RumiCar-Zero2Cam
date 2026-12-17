@@ -154,13 +154,14 @@ public sealed class DriveSession
         try
         {
             await JoinNetworkAsync(cts.Token);
-            var start = _clock.Elapsed;
+            var start = _clock.Elapsed;   // the time for the car, after the system's dialog
             while (true)
             {
                 var (connected, again) = await TryConnectAsync(reconnecting: false, cts.Token);
                 if (connected) return;
                 if (_clock.Elapsed - start >= again) break;
                 await Task.Delay(1000, cts.Token);
+                await JoinNetworkAsync(cts.Token);   // at once when nothing has changed
             }
             State.AddLog("車に接続できませんでした。車の電源と、スマホの Wi-Fi が車のアクセスポイント（" + State.Ssid + "）につながっているかを確認してください" + ConnectHint);
         }
@@ -224,6 +225,7 @@ public sealed class DriveSession
             await car.DisposeAsync();
             ct.ThrowIfCancellationRequested();
             var message = ex is OperationCanceledException ? "時間内に応答がありません" : ex.Message;
+            if (ex is SocketException { SocketErrorCode: not SocketError.ConnectionRefused }) _network.Doubt();   // refused: something answered
             var busy = ex.Message.Contains("busy", StringComparison.Ordinal);
             var otherProtocol = ex.Message.Contains("unsupported protocol version", StringComparison.Ordinal);
             if (message != _lastConnectFailure)

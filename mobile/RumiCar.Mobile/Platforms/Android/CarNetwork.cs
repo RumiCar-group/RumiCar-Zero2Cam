@@ -30,6 +30,7 @@ internal sealed class CarNetwork : ICarNetwork
     private Callback? _callback;   // registered while the car's network is asked for or used
     private Network? _bound;
     private string _ssid = "";
+    private bool _usersOwn;        // the car's Wi-Fi was joined in the system's settings, not asked for from here
 
     public bool Watched { get { lock (_lock) return _bound is not null; } }
     public event Action<PcWifiEvent>? Changed;
@@ -51,11 +52,21 @@ internal sealed class CarNetwork : ICarNetwork
             lock (_lock) _callback = watch;
             _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!, watch);
             await Task.WhenAny(watch.Result.Task, Task.Delay(LookTimeout, ct));
-            if (watch.Result.Task.IsCompleted) return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+            if (watch.Result.Task.IsCompleted)
+            {
+                _usersOwn = true;
+                return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+            }
             Drop();
             ct.ThrowIfCancellationRequested();
         }
         if (!mayAsk) return new NetworkJoin(false, "");
+        if (_usersOwn)
+        {
+            // The phone knows this Wi-Fi and returns to it by itself: the system's dialog only when that takes long (the next time this may ask).
+            _usersOwn = false;
+            return new NetworkJoin(false, "");
+        }
         if (ssid.Length == 0) return new NetworkJoin(false, "車の Wi-Fi の名前（SSID）が設定されていません");
 
         var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
@@ -76,7 +87,20 @@ internal sealed class CarNetwork : ICarNetwork
         return new NetworkJoin(false, $"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
     }
 
-    public void Release() => Drop();
+    public void Doubt()
+    {
+        lock (_lock)
+        {
+            if (_callback is not { Asked: false }) return;
+        }
+        Drop();
+    }
+
+    public void Release()
+    {
+        Drop();
+        _usersOwn = false;
+    }
 
     private void Drop()
     {
@@ -102,6 +126,8 @@ internal sealed class CarNetwork : ICarNetwork
     {
         /// <summary>The answer to a request: joined, or not.</summary>
         public TaskCompletionSource<bool> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>For a network that the application asked for (not one that was there).</summary>
+        public bool Asked => car is null;
         private bool _lost;
 
         public override void OnAvailable(Network network)

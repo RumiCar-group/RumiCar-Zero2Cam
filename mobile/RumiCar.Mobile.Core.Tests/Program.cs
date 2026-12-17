@@ -80,7 +80,7 @@ ui.Run(async () =>
     Console.WriteLine("--- connection");
     await session.ToggleConnectionAsync();
     await Check("connected", () => state.Connected && state.Mode == DriveMode.RecordOnly);
-    await Check("the car's network was asked for", () => network.Joins == 1 && network.LastSsid == "RumiCar");
+    await Check("the car's network was asked for", () => network.Joins >= 1 && network.LastSsid == "RumiCar");
     await Check("images arrive", () => frames > 20);
     await Check("status shown", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal) && state.Tof.EndsWith("-3 範囲外", StringComparison.Ordinal) && state.EStop == "なし");
     await Check("detector boxes: red on its cell, green on its cell", () =>
@@ -252,6 +252,17 @@ ui.Run(async () =>
     await session.ToggleConnectionAsync();
     await Check("a Wi-Fi request that fails is told, and the car is tried all the same", () => state.Connected && Logged("試験の例外"), 5);
     network.Problem = null;
+
+    await session.ToggleConnectionAsync();
+    state.Host = "255.255.255.255";   // the system refuses this address at once, as one without a route
+    var doubts = network.Doubts;
+    var unreachable = session.ToggleConnectionAsync();
+    await Check("no route: the network is looked for again", () => network.Doubts > doubts + 1, 5);
+    await session.ToggleConnectionAsync();
+    await unreachable;
+    state.Host = "127.0.0.1";
+    await session.ToggleConnectionAsync();
+    await Check("connected", () => state.Connected);
 
     Console.WriteLine("--- giving up and disconnecting");
     car.Signal("KILL");
