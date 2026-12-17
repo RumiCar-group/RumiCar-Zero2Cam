@@ -53,6 +53,8 @@ public partial class App : Application
         JoinWifi = Preferences.Default.Get(nameof(DriveState.JoinWifi), true),
         ShowImage = Preferences.Default.Get(nameof(DriveState.ShowImage), true),
         ShowOverlay = Preferences.Default.Get(nameof(DriveState.ShowOverlay), true),
+        // Not a setting, but it has to outlive the application: the system may end it in the background.
+        EStopRequested = Preferences.Default.Get(nameof(DriveState.EStopRequested), false),
     };
 
     private static void SaveState(DriveState state, string? name)
@@ -64,6 +66,7 @@ public partial class App : Application
             case nameof(DriveState.JoinWifi): Preferences.Default.Set(name, state.JoinWifi); break;
             case nameof(DriveState.ShowImage): Preferences.Default.Set(name, state.ShowImage); break;
             case nameof(DriveState.ShowOverlay): Preferences.Default.Set(name, state.ShowOverlay); break;
+            case nameof(DriveState.EStopRequested): Preferences.Default.Set(name, state.EStopRequested); break;
         }
     }
 }

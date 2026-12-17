@@ -223,6 +223,37 @@ ui.Run(async () =>
         await session.EStopClearAsync();
         await Check("cleared by the user", () => !state.EStopActive && state.EStopText == "非常停止");
     }
+    Console.WriteLine("--- the application is ended by the system after such an e-stop, and started again");
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    relay.Interrupted = true;
+    await Task.Delay(1200);
+    _ = session.EStopAsync();
+    await Task.Delay(800);
+    relay.Interrupted = false;
+    await Check("stopped", () => state.Connected && state.EStopActive && car.Stopped, 10);
+    await session.SetModeAsync(DriveMode.Auto);
+    await session.SuspendAsync();
+    var restartedState = new DriveState { Host = Relay.Host, EStopRequested = state.EStopRequested };   // what the application keeps
+    var restarted = new DriveSession(restartedState, new Network(), ui.Post, "0.8.0");
+    await restarted.ToggleConnectionAsync();
+    await Check("connected, the e-stop is shown", () => restartedState.Connected && restartedState.EStopActive && restartedState.EStop.Contains("アプリからの要求", StringComparison.Ordinal), 5);
+    await Holds("and the car stands, in auto mode too", () => restartedState.EStopActive && car.Stopped, 3);
+    await restarted.SetModeAsync(DriveMode.Manual);
+    await restarted.ToggleConnectionAsync();
+    await session.ResumeAsync();
+    await Check("connected", () => state.Connected, 8);
+    await session.EStopClearAsync();
+
+    Console.WriteLine("--- no new image");
+    await Check("images arrive", () => state.Connected && !state.EStopActive && state.Images > 10, 5);
+    var staleBefore = stale;
+    relay.Interrupted = true;
+    await Check("the old one goes, before the connection is given up", () => stale == staleBefore + 1 && state.Connected, 1.6);
+    relay.Interrupted = false;
+    var framesBefore = frames;
+    await Check("images again", () => state.Connected && frames > framesBefore + 10, 8);
+
     await session.SetModeAsync(DriveMode.Auto);
     await Check("auto: the car drives", () => !car.Stopped, 8);
     relay.Interrupted = true;
