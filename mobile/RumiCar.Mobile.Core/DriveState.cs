@@ -67,6 +67,7 @@ public sealed class DriveState : INotifyPropertyChanged
             OnPropertyChanged(nameof(Connected));
             OnPropertyChanged(nameof(Idle));
             OnPropertyChanged(nameof(InUse));
+            OnPropertyChanged(nameof(CanClearEStop));
             OnPropertyChanged(nameof(ConnectText));
         }
     }
@@ -104,7 +105,9 @@ public sealed class DriveState : INotifyPropertyChanged
     /// <summary>The car is in the emergency stop.</summary>
     public bool EStopActive { get => _estopActive; set { if (Set(ref _estopActive, value)) OnPropertyChanged(nameof(EStopText)); } }
     /// <summary>「非常停止」 was pressed, and 「解除」 not since.</summary>
-    public bool EStopRequested { get => _estopRequested; set { if (Set(ref _estopRequested, value)) OnPropertyChanged(nameof(EStopText)); } }
+    public bool EStopRequested { get => _estopRequested; set { if (Set(ref _estopRequested, value)) { OnPropertyChanged(nameof(EStopText)); OnPropertyChanged(nameof(CanClearEStop)); } } }
+    /// <summary>Without a connection an e-stop that waits to be sent can be taken back.</summary>
+    public bool CanClearEStop => Connected || _estopRequested;
     /// <summary>The words on the button, which is always in sight.</summary>
     public string EStopText => _estopActive ? "非常停止中" : _estopRequested ? "停止を送信待ち" : "非常停止";
     public string EStop { get => _estop; set => Set(ref _estop, value); }
