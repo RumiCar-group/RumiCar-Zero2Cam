@@ -19,7 +19,7 @@ jobs:
       - uses: Vampire/setup-wsl@v5
         with:
           distribution: Ubuntu-24.04
-          additional-packages: cmake g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev python3 git
+          additional-packages: cmake make g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev python3 git
       - name: Car stand
         shell: wsl-bash {0}
         run: |
