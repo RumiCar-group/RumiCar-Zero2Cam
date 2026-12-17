@@ -17,6 +17,7 @@ Raspberry Pi Zero 2 W と Camera Module 2 を搭載した RumiCar のソフト�
 |---|---|
 | `car/` | 車載側。`rumicar-core`（制御ループ・ハードウェア制御・通信・差し替え機構）、走行ロジック `tof_drive`・`cam_drive`・`py_drive`（共有ライブラリ。`py_drive` は利用者が作成した Python プログラムを実行）、同梱パック `base-tof`・`cam-base`・`py-sample`、学習・再生ツール、単体テスト、Debian パッケージと SD カードイメージの作成 |
 | `pc/` | PC 側。`RumiCar.Protocol`（通信形式・manifest・収録）、`RumiCar.Protocol.Tests`、`RumiCar.DriveManager`（WPF の走行管理アプリ） |
+| `mobile/` | iPhone・Android の走行管理アプリ（開発中。[13 章](#13-iphoneandroid-の走行管理アプリ開発中)）と、その試験台・試験 |
 | `docs/` | 仕様書と設計の記録（いずれも .docx。教育目的で公開）、図のソース（`docs/figures`、Mermaid、日本語・英語） |
 | `.github/workflows/` | 自動ビルド（`car.yml`: Debian 13 arm64/amd64 と SD カードイメージ、`pc.yml`: Windows、`release.yml`: タグによる Release） |
 
@@ -735,6 +736,27 @@ sequenceDiagram
 
 ---
 
+## 13. iPhone・Android の走行管理アプリ（開発中）
+
+PC の走行管理アプリと同じ車に、iPhone（iOS 15 以降）または Android（10 以降）のスマートフォンから接続するアプリです。車側の変更は不要です。**車に接続できるのは 1 台だけ**なので、PC のアプリは先に「切断」してください。まだストアでは配布していません（ビルド方法は「開発者向け」の「iPhone・Android 版のビルド」）。
+
+| タブ | 内容 |
+|---|---|
+| 走行 | カメラ画像と判断の重ね表示、モードの切り替え、手動走行のパッド（押したままドラッグ。離すと停止）。横向きにすると画像とパッドが左右に並ぶ |
+| 状態 | 車の状態、使用中の版、前回の通信断の原因 |
+| 収録 | 収録の開始・停止、スマートフォンにある収録の一覧。「送る」で 1 つの ZIP ファイルにするので、PC の `RumiCarData/sessions` に展開する |
+| 版 | 車にあるロジックとデータの一覧・切り替え・削除、ファイルの送信。送るファイルは、`manifest.json` または `drive.py` のあるフォルダを ZIP にしたもの、または `drive.py` 単体 |
+| 設定 | 走行の設定（車が保存）、表示、車の Wi-Fi の名前（SSID）とアドレス |
+| ログ | 操作と通信の記録（新しい順） |
+
+PC 版と異なる点：
+
+- **Wi-Fi**：「接続」を押すと、アプリが車の Wi-Fi への接続をスマートフォンに要求し、OS の確認画面が表示されます。OS の設定で先に車の Wi-Fi に接続しておくこともできます。Android で「インターネットに接続されていません。接続を維持しますか？」という意味の確認が出たら、接続を維持するほうを選んでください。iPhone では初回に「ローカルネットワーク上のデバイスの検索」の許可も必要です。アプリから接続した Wi-Fi は、「切断」を押すと元の Wi-Fi に戻ります。OS の設定で接続した場合は、使用後に OS の設定で切り替えてください。走行中に切れた場合、OS の設定で接続した Wi-Fi なら、アプリはスマートフォンが車の Wi-Fi に戻るのを待って再接続します。アプリから接続した Wi-Fi なら、もう一度接続を要求します（OS の確認画面が出ることがあります）。
+- **アプリが背後に移ったとき**：接続と収録を終了し、戻ると再接続します。手動モードの車は停止します。**自動モードの車は走行を続けます**（PC 版で接続が切れた場合と同じ）。
+- **非常停止**：通信が途切れている間に押した場合は、接続が戻り次第送信します。「解除」を押すまで、アプリを終了して起動し直した場合も、このアプリは自動では解除しません。送信前であれば、接続していなくても「解除」で取り消せます。ほかのアプリ（PC など）から接続すると、そちらの操作や、通信が原因の非常停止の自動解除によって解除されることがあります。
+- **カメラ画像**：新しい画像が 1 秒間届かないと、古い画像を消して「画像を待っています」と表示します。
+- **収録**：自動開始は既定でオフです（1 時間で 1 GB 前後）。「収録開始」を押した後に通信が切れた場合は、再接続後に別の収録として続けます（アプリを 10 分より長く背後に置いた場合は続けません）。動画の作成と SD カードの作成は PC 版で行います。
+
 # 開発者向け
 
 ## 車載側のビルド（Raspberry Pi OS Lite 64bit / Debian 13）
@@ -821,6 +843,28 @@ dotnet publish pc/RumiCar.DriveManager -c Release -r win-x64 --self-contained -p
 ```sh
 makensis -INPUTCHARSET UTF8 -DVERSION=0.8.0 -DSOURCE=<publish>\RumiCarDriveManager.exe -DOUTFILE=RumiCarDriveManager-v0.8.0-win-x64-setup.exe pc/installer/RumiCarDriveManager.nsi
 ```
+
+## iPhone・Android 版のビルド（.NET 10 SDK、MAUI）
+
+| フォルダ | 内容 |
+|---|---|
+| `mobile/RumiCar.Mobile` | 画面と、OS ごとの Wi-Fi の処理（.NET MAUI） |
+| `mobile/RumiCar.Mobile.Core` | 画面以外の処理（接続・再接続・手動走行・収録・版の送信）。`pc/RumiCar.Protocol` を使用 |
+| `mobile/car-stand` | 実際の `rumicar-core` を、GPIO・I2C の ToF センサー・カメラの代わりを付けて PC 上で動かす試験台 |
+| `mobile/RumiCar.Mobile.Core.Tests` | 試験台の `rumicar-core` と TCP で通信する試験。車の動作は PWM の出力で判定 |
+| `mobile/ui-test` | エミュレーター・シミュレーター上のアプリを画面操作で動かす試験 |
+
+```sh
+cd mobile
+# Android（Linux・Windows・Mac）
+dotnet workload install maui-android
+dotnet publish RumiCar.Mobile -p:MobilePlatform=android -f net10.0-android -c Release
+# 試験台と通信の試験（Linux）
+car-stand/run.sh --build-only /tmp/stand
+dotnet run --project RumiCar.Mobile.Core.Tests -c Release -- /tmp/stand ..
+```
+
+iPhone 版のビルドには Mac と、iOS ワークロードの版に対応する Xcode が必要です（対応しない場合はビルドがその版を示して停止します）。車の Wi-Fi への接続には App ID の Hotspot Configuration と Access Wi-Fi Information の権限を使用します。CI（`mobile.yml`）は Android の APK と署名なしの iPhone 版をビルドし、それぞれエミュレーターとシミュレーターで試験します。
 
 ## SD カードイメージと Release
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using RumiCar.Protocol;
 using RumiCar.Protocol.Control;
 using RumiCar.Protocol.Link;
+using RumiCar.Protocol.Packs;
 using RumiCar.Protocol.Recording;
 using RumiCar.Protocol.Telemetry;
 
@@ -81,6 +82,8 @@ public sealed class DriveSession
     private SessionWriter? _writer;
     private JsonElement? _lastStatus;
 
+    // What list_versions last said is current and previous (directory names), for the activation planner.
+    private string _currentLogic = "", _currentPack = "", _previousLogic = "", _previousPack = "";
     private static readonly TimeSpan FramesLagBehind = TimeSpan.FromSeconds(1);
     private TimeSpan _toldAt;                       // the last status or e-stop from the control channel
 
@@ -322,6 +325,7 @@ public sealed class DriveSession
             }
             if (result.TryGetProperty("estop", out var es) && es.ValueKind == JsonValueKind.True)
                 await ClearCommunicationEStopAsync(CarConnection.GetString(result, "estop_reason") ?? "");
+            await RefreshVersionsAsync();
         }
         catch (Exception ex)
         {
@@ -341,6 +345,7 @@ public sealed class DriveSession
         State.Mode = "";
         State.EStopActive = false;
         State.EStop = "-";
+        State.InstalledVersions.Clear();
         _estopReason = "";
         _settingsDue = null;
         _pendingManualMax = _pendingAutoLimit = _pendingManualAccel = _pendingPadSteer = false;
@@ -511,6 +516,7 @@ public sealed class DriveSession
                 State.AddLog(IsTrue(evt.Data, "ok")
                     ? "切り替え完了: " + CarConnection.GetString(evt.Data, "logic_dir") + " / " + CarConnection.GetString(evt.Data, "pack_dir")
                     : "切り替え失敗（現行版を継続）: " + CarConnection.GetString(evt.Data, "error"));
+                _ = RefreshVersionsAsync();
                 break;
             default:
                 State.AddLog("event " + evt.Event);
@@ -821,6 +827,132 @@ public sealed class DriveSession
             _autoClearing = false;
         }
     }
+
+    // --- versions (docs 5.2, 6.2) --------------------------------------------------------------------
+
+    private IReadOnlyList<InstalledVersion> Installed => State.InstalledVersions.Select(v => v.Version).ToList();
+
+    public async Task RefreshVersionsAsync()
+    {
+        var car = _car;
+        if (car is null) return;
+        try
+        {
+            var r = await car.RequestAsync(ControlCodec.ListVersions(car.NextId()), CancellationToken.None);
+            if (!ReferenceEquals(car, _car)) return;
+            if (!r.Ok || r.Result is not JsonElement result)
+            {
+                State.AddLog("版の一覧: 拒否 (" + r.Error + ")");
+                return;
+            }
+            static string Nested(JsonElement e, string outer, string inner) => e.TryGetProperty(outer, out var o) ? CarConnection.GetString(o, inner) ?? "" : "";
+            _currentLogic = Nested(result, "current", "logic");
+            _currentPack = Nested(result, "current", "pack");
+            _previousLogic = Nested(result, "previous", "logic");
+            _previousPack = Nested(result, "previous", "pack");
+            State.InstalledVersions.Clear();
+            foreach (var (kind, key) in new[] { ("pack", "packs"), ("logic", "logic") })
+            {
+                if (!result.TryGetProperty(key, out var list) || list.ValueKind != JsonValueKind.Array) continue;
+                foreach (var v in list.EnumerateArray())
+                {
+                    string Text(string name) => CarConnection.GetString(v, name) ?? "";
+                    var name = Text("name");
+                    State.InstalledVersions.Add(new VersionItem(
+                        new InstalledVersion(kind, name, Text("id"), Text("version"), IsTrue(v, "verified"), kind == "pack" ? Text("logic") : ""),
+                        name == (kind == "logic" ? _currentLogic : _currentPack), name == (kind == "logic" ? _previousLogic : _previousPack),
+                        Text("description"), Strings(v, "capabilities"), Strings(v, "scenarios"), Text("parent"), Text("error")));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(car, _car)) State.AddLog("版の一覧: 失敗 (" + ex.Message + ")");
+        }
+    }
+
+    /// <summary>One change of the versions at a time, with the list read again after it.</summary>
+    private async Task ChangeVersionsAsync(Func<Task> change)
+    {
+        if (!State.CanChangeVersions) return;
+        State.ChangingVersions = true;
+        try
+        {
+            await change();
+            await RefreshVersionsAsync();
+        }
+        finally
+        {
+            State.ChangingVersions = false;
+        }
+    }
+
+    /// <summary>Sends a file picked by the user (<see cref="SendFile"/>); a driving program is activated as well, as on the PC.</summary>
+    /// <param name="work">A folder for unpacking, emptied first.</param>
+    public Task SendFileAsync(Stream file, string fileName, string work) => ChangeVersionsAsync(async () =>
+    {
+        var car = _car!;
+        try
+        {
+            State.PushStatus = "確認しています… " + fileName;
+            var prepared = await Task.Run(() => SendFile.Prepare(file, fileName, work, DateTime.Now));
+            var plan = prepared.Plan;
+            State.AddLog($"送信開始: {fileName} → {plan.Kind} {plan.DirectoryName}（{plan.Files.Count} ファイル、{plan.TotalBytes} バイト）");
+            var progress = new Progress<long>(sent => { if (State.ChangingVersions) State.PushStatus = $"送信中 {plan.DirectoryName}（{sent * 100 / Math.Max(1, plan.TotalBytes)}%）"; });
+            await VersionPush.PushAsync(prepared.Directory, plan, car.RequestAsync, car.NextId, progress, CancellationToken.None);
+            State.AddLog("送信完了: " + plan.DirectoryName);
+            await RefreshVersionsAsync();
+            // The car loads a program before it takes it: one with a mistake is on the car then, but not in use.
+            var refusal = prepared.IsProgram ? await ActivateNowAsync("pack", plan.DirectoryName) : null;
+            State.PushStatus = !prepared.IsProgram ? $"送信完了: {plan.DirectoryName}（「使う」で切り替え）"
+                : refusal is not null && !car.IsConnected ? $"{plan.DirectoryName} を送信しましたが、切り替えの結果を受け取る前に通信が切れました。再接続後に使用中の版を確認してください"
+                : refusal is null ? $"送信完了: {plan.DirectoryName} を使用中です（「自動」で走行を開始します）"
+                : $"{plan.DirectoryName} を送信しましたが、使用できません。車は元の版（{_currentPack}）のままです: {refusal}";
+        }
+        catch (Exception ex)
+        {
+            State.PushStatus = "送信できません: " + ex.Message;
+            State.AddLog("送信失敗: " + ex.Message);
+        }
+    });
+
+    public Task ActivateAsync(VersionItem item) => ChangeVersionsAsync(async () =>
+    {
+        var refusal = await ActivateNowAsync(item.Version.Kind, item.Version.DirectoryName);
+        State.PushStatus = refusal is null ? item.Version.DirectoryName + " に切り替えました" : "切り替えできません: " + refusal;
+    });
+
+    /// <summary>Activates one version, bringing the other half along when it belongs to another logic.  Null when done, otherwise why not.</summary>
+    private async Task<string?> ActivateNowAsync(string kind, string name)
+    {
+        var installed = Installed;
+        var selected = installed.FirstOrDefault(v => v.Kind == kind && v.DirectoryName == name);
+        if (selected is null) return name + " が車の一覧にありません";
+        var step = ActivationPlanner.Plan(selected, installed, _currentLogic, _currentPack);
+        if (step.Error is not null) { State.AddLog("切り替え: " + step.Error); return step.Error; }
+        if (step.Note is not null) State.AddLog("切り替え: " + step.Note);
+        return step.IsPair
+            ? await SendAsync(car => ControlCodec.ActivatePair(car.NextId(), step.Logic!, step.Pack!), $"切り替え {step.Logic} + {step.Pack}")
+            : await SendAsync(car => ControlCodec.Activate(car.NextId(), step.Kind!, step.Name!), "切り替え " + step.Name);
+    }
+
+    /// <param name="kind">"logic" or "pack"; both when the previous one belongs to another logic than what stays.</param>
+    public Task RollbackAsync(string kind) => ChangeVersionsAsync(async () =>
+    {
+        var what = kind == "logic" ? "ロジックを戻す" : "データを戻す";
+        if (ActivationPlanner.RollbackNeedsBoth(kind, Installed, _currentLogic, _currentPack, _previousLogic, _previousPack))
+        {
+            State.AddLog($"{what}: 直前の版は別のロジック用なので、ロジックとデータの両方を直前の版（{_previousLogic} + {_previousPack}）に戻します");
+            await SendAsync(car => ControlCodec.RollbackBoth(car.NextId()), "ロジックとデータを戻す");
+        }
+        else
+        {
+            await SendAsync(car => ControlCodec.Rollback(car.NextId(), kind), what);
+        }
+    });
+
+    public Task DeleteVersionAsync(VersionItem item) => ChangeVersionsAsync(() =>
+        SendAsync(car => ControlCodec.DeleteVersion(car.NextId(), item.Version.Kind, item.Version.DirectoryName), "削除 " + item.Version.DirectoryName));
 
     // --- manual driving (docs 6.2) ------------------------------------------------------------------
 

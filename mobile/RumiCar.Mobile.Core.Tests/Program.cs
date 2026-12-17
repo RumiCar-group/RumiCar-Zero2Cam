@@ -168,6 +168,49 @@ ui.Run(async () =>
 
     state.AutoRecord = true;
 
+    Console.WriteLine("--- versions");
+    MemoryStream Zip(string folder, string inside)
+    {
+        var bytes = new MemoryStream();
+        using (var z = new System.IO.Compression.ZipArchive(bytes, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var f in Directory.GetFiles(folder))
+            {
+                using var entry = z.CreateEntry(inside + Path.GetFileName(f)).Open();
+                entry.Write(File.ReadAllBytes(f));
+            }
+        bytes.Position = 0;
+        return bytes;
+    }
+    var send = Path.Combine(data, "send");
+    VersionItem? Item(string name) => state.InstalledVersions.FirstOrDefault(v => v.Version.DirectoryName == name);
+    await Check("the list, with what is in use", () => Item("stand-cam-0.1.0") is { IsCurrent: true } && state.InstalledVersions.Count(v => v.IsCurrent) == 2 && Item("base-tof-0.3.0") is { CanDelete: true, CanActivate: true });
+    await session.ActivateAsync(Item("base-tof-0.3.0")!);
+    await Check("a pack of another logic brings its logic", () => state.PackInfo.StartsWith("base-tof 0.3.0", StringComparison.Ordinal) && state.Versions.StartsWith("tof_drive", StringComparison.Ordinal) && Item("base-tof-0.3.0")!.IsCurrent && Item("stand-cam-0.1.0")!.IsPrevious);
+    await session.RollbackAsync("pack");
+    await Check("back: both halves", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal) && Item("stand-cam-0.1.0")!.IsCurrent);
+    var sample = Path.Combine(root, "car", "packs", "py-sample");
+    var program = new MemoryStream(File.ReadAllBytes(Path.Combine(sample, "drive.py")));
+    await session.SendFileAsync(program, "drive (1).py", send);
+    await Check("a drive.py by itself is sent and runs", () => state.PackInfo.StartsWith("drive-1 2", StringComparison.Ordinal) && state.Versions.StartsWith("py_drive", StringComparison.Ordinal) && state.PushStatus.StartsWith("送信完了", StringComparison.Ordinal), 10);
+    var mine = state.InstalledVersions.Single(v => v.IsCurrent && v.Version.Kind == "pack").Version.DirectoryName;
+    await session.ActivateAsync(Item("stand-cam-0.1.0")!);
+    await Check("back to the camera pack", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal) && Item(mine)!.IsPrevious);
+    await session.SendFileAsync(Zip(Path.Combine(root, "car", "packs", "cam-base"), "cam-base/"), "cam-base.zip", send);
+    await Check("a version that is there already is refused, not replaced", () => state.PushStatus.StartsWith("送信できません", StringComparison.Ordinal));
+    await session.DeleteVersionAsync(Item("cam-base-0.3.0")!);
+    await Check("deleted from the car", () => Item("cam-base-0.3.0") is null && !Directory.Exists(Path.Combine(work, "state", "packs", "cam-base-0.3.0")));
+    await session.SendFileAsync(Zip(Path.Combine(root, "car", "packs", "cam-base"), "cam-base/"), "cam-base.zip", send);
+    await Check("a packed folder is sent", () => Item("cam-base-0.3.0") is { IsCurrent: false, Version.Verified: true });
+    await session.SendFileAsync(new MemoryStream("not a zip"u8.ToArray()), "photo.zip", send);
+    await Check("a file that is no ZIP is refused", () => state.PushStatus.Contains("ZIP ファイルとして読めません", StringComparison.Ordinal));
+    await session.SendFileAsync(Zip(Path.Combine(root, "car", "packs", "cam-base"), "../../"), "evil.zip", send);
+    await Check("paths out of the folder are refused", () => state.PushStatus.StartsWith("送信できません: ZIP ファイルの中のパスが正しくありません", StringComparison.Ordinal) && !File.Exists(Path.Combine(send, "manifest.json")));
+    await session.SendFileAsync(new MemoryStream("import no_such_module\n"u8.ToArray()), "broken.py", send);
+    await Check("a program with a mistake: told, and the pack before runs on", () => state.PushStatus.Contains("使用できません", StringComparison.Ordinal) && state.PushStatus.Contains("stand-cam-0.1.0", StringComparison.Ordinal) && state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal), 0);
+    await session.SendFileAsync(Zip(Path.Combine(root, "car", "deploy"), ""), "other.zip", send);
+    await Check("a ZIP file with something else is refused", () => state.PushStatus.Contains("manifest.json も drive.py も", StringComparison.Ordinal));
+    await Check("the camera pack still runs", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal), 0);
+
     Console.WriteLine("--- the core is killed and started again while driving");
     session.PadDown(0, 1);
     await Check("driving", Forward);

@@ -5,24 +5,27 @@
              x:Class="RumiCar.Mobile.MainPage"
              x:DataType="core:DriveState"
              BackgroundColor="{StaticResource Window}"
-             SafeAreaEdges="All">
+             SafeAreaEdges="All"
+             HideSoftInputOnTapped="True">
     <Grid x:Name="Root" Padding="12,8,12,16" RowSpacing="8" ColumnSpacing="10" RowDefinitions="Auto,Auto,*">
 
-        <!-- Always in reach: connection and emergency stop (laid out by Arrange) -->
+        <!-- Always in reach: connection and emergency stop (laid out by Arrange).  The words on these buttons, the tabs and the modes
+             keep their size: with the system's largest text they would be cut off, 「非常停止」 too. -->
         <Grid x:Name="Header" Grid.Row="0" ColumnSpacing="8" RowSpacing="8">
             <Label x:Name="ConnectionLabel" Text="{Binding ConnectionState}" AutomationId="connection" FontAttributes="Bold" FontSize="15"
                    VerticalOptions="Center" LineBreakMode="TailTruncation"/>
-            <Button x:Name="ConnectButton" Text="{Binding ConnectText}" AutomationId="connect" Style="{StaticResource Primary}" Clicked="OnConnectClicked"/>
-            <Button x:Name="EStopButton" Text="{Binding EStopText}" AutomationId="estop" Style="{StaticResource Danger.Button}" Padding="2,0" IsEnabled="{Binding InUse}" Pressed="OnEStopPressed"/>
-            <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding CanClearEStop}" Clicked="OnEStopClearClicked"/>
+            <Button x:Name="ConnectButton" Text="{Binding ConnectText}" AutomationId="connect" FontAutoScalingEnabled="False" Style="{StaticResource Primary}" Clicked="OnConnectClicked"/>
+            <Button x:Name="EStopButton" Text="{Binding EStopText}" AutomationId="estop" FontAutoScalingEnabled="False" Style="{StaticResource Danger.Button}" Padding="2,0" IsEnabled="{Binding InUse}" Pressed="OnEStopPressed"/>
+            <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" FontAutoScalingEnabled="False" SemanticProperties.Description="非常停止を解除" IsEnabled="{Binding CanClearEStop}" Clicked="OnEStopClearClicked"/>
         </Grid>
 
-        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
-            <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" Clicked="OnTabClicked"/>
-            <Button Grid.Column="1" Text="状態" AutomationId="tab-status" Clicked="OnTabClicked"/>
-            <Button Grid.Column="2" Text="収録" AutomationId="tab-recordings" Clicked="OnTabClicked"/>
-            <Button Grid.Column="3" Text="設定" AutomationId="tab-settings" Clicked="OnTabClicked"/>
-            <Button Grid.Column="4" Text="ログ" AutomationId="tab-log" Clicked="OnTabClicked"/>
+        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="4" VerticalOptions="Start">
+            <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="1" Text="状態" AutomationId="tab-status" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="2" Text="収録" AutomationId="tab-recordings" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="3" Text="版" AutomationId="tab-versions" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="4" Text="設定" AutomationId="tab-settings" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="5" Text="ログ" AutomationId="tab-log" FontAutoScalingEnabled="False" Padding="2,0" Clicked="OnTabClicked"/>
         </Grid>
 
         <!-- 走行: image, modes, pad (laid out by Arrange) -->
@@ -30,31 +33,36 @@
             <GraphicsView x:Name="Camera" AutomationId="camera" SemanticProperties.Description="車のカメラの画像"/>
             <Grid x:Name="DriveControls" RowDefinitions="Auto,Auto,*" RowSpacing="6">
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                    <Button Grid.Column="0" Text="自動" AutomationId="mode-auto" IsEnabled="{Binding Connected}" Clicked="OnModeAutoClicked">
+                    <Button Grid.Column="0" Text="自動" AutomationId="mode-auto" FontAutoScalingEnabled="False" SemanticProperties.Description="自動" IsEnabled="{Binding Connected}" Clicked="OnModeAutoClicked">
                         <Button.Triggers>
                             <DataTrigger TargetType="Button" Binding="{Binding IsAuto}" Value="True">
                                 <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
                                 <Setter Property="TextColor" Value="White"/>
+                                <Setter Property="SemanticProperties.Description" Value="自動、選択中"/>
                             </DataTrigger>
                         </Button.Triggers>
                     </Button>
-                    <Button Grid.Column="1" Text="手動" AutomationId="mode-manual" IsEnabled="{Binding Connected}" Clicked="OnModeManualClicked">
+                    <Button Grid.Column="1" Text="手動" AutomationId="mode-manual" FontAutoScalingEnabled="False" SemanticProperties.Description="手動" IsEnabled="{Binding Connected}" Clicked="OnModeManualClicked">
                         <Button.Triggers>
                             <DataTrigger TargetType="Button" Binding="{Binding IsManual}" Value="True">
                                 <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
                                 <Setter Property="TextColor" Value="White"/>
+                                <Setter Property="SemanticProperties.Description" Value="手動、選択中"/>
                             </DataTrigger>
                         </Button.Triggers>
                     </Button>
-                    <Button Grid.Column="2" Text="収録のみ" AutomationId="mode-record" IsEnabled="{Binding Connected}" Clicked="OnModeRecordClicked">
+                    <Button Grid.Column="2" Text="収録のみ" AutomationId="mode-record" FontAutoScalingEnabled="False" SemanticProperties.Description="収録のみ" IsEnabled="{Binding Connected}" Clicked="OnModeRecordClicked">
                         <Button.Triggers>
                             <DataTrigger TargetType="Button" Binding="{Binding IsRecordOnly}" Value="True">
                                 <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
                                 <Setter Property="TextColor" Value="White"/>
+                                <Setter Property="SemanticProperties.Description" Value="収録のみ、選択中"/>
                             </DataTrigger>
                         </Button.Triggers>
                     </Button>
                 </Grid>
+                <!-- Not seen: a line with Japanese is higher than one without, and the pad must not move under the finger when the text below changes. -->
+                <Label Grid.Row="1" Text="RC 手動" Style="{StaticResource Muted.Label}" MaxLines="1" Opacity="0" AutomationProperties.IsInAccessibleTree="False"/>
                 <Label Grid.Row="1" Text="{Binding ManualStatus}" AutomationId="manual-status" Style="{StaticResource Muted.Label}" LineBreakMode="TailTruncation" MaxLines="1"/>
                 <GraphicsView x:Name="Pad" Grid.Row="2" AutomationId="pad" SemanticProperties.Description="手動走行のパッド。上で前進、下で後退、左右で操舵。離すと停止"
                               StartInteraction="OnPadStart" DragInteraction="OnPadDrag" EndInteraction="OnPadEnd" CancelInteraction="OnPadCancel"/>
@@ -107,12 +115,12 @@
                             <Button Text="{Binding RecordText}" AutomationId="record" Style="{StaticResource Primary}" IsEnabled="{Binding Connected}" Clicked="OnRecordClicked"/>
                             <Label Text="{Binding RecordingStatus}" AutomationId="recording-status" Style="{StaticResource Muted.Label}"/>
                             <Label Text="シナリオ（何の場面か。例：信号機ありケース1）" Style="{StaticResource Muted.Label}"/>
-                            <Entry Text="{Binding Scenario}" AutomationId="scenario" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                            <Entry Text="{Binding Scenario}" SemanticProperties.Hint="シナリオ" AutomationId="scenario" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
                             <Label Text="メモ" Style="{StaticResource Muted.Label}"/>
-                            <Entry Text="{Binding Note}"/>
+                            <Entry Text="{Binding Note}" SemanticProperties.Hint="メモ"/>
                             <Grid ColumnDefinitions="*,Auto">
                                 <Label Text="接続したら自動で収録を開始する" VerticalOptions="Center"/>
-                                <Switch Grid.Column="1" IsToggled="{Binding AutoRecord}"/>
+                                <Switch Grid.Column="1" IsToggled="{Binding AutoRecord}" SemanticProperties.Description="接続したら自動で収録を開始する"/>
                             </Grid>
                         </VerticalStackLayout>
                     </Border>
@@ -131,8 +139,43 @@
                             <Label Text="{Binding Title}"/>
                             <Label Text="{Binding Details}" Style="{StaticResource Muted.Label}"/>
                         </VerticalStackLayout>
-                        <Button Grid.Column="1" Text="送る" AutomationId="send" CommandParameter="{Binding .}" Clicked="OnSendRecordingClicked"/>
-                        <Button Grid.Column="2" Text="削除" AutomationId="delete" CommandParameter="{Binding .}" Clicked="OnDeleteRecordingClicked"/>
+                        <Button Grid.Column="1" Text="送る" SemanticProperties.Description="{Binding Title, StringFormat='送る: {0}'}" AutomationId="send" CommandParameter="{Binding .}" Clicked="OnSendRecordingClicked"/>
+                        <Button Grid.Column="2" Text="削除" SemanticProperties.Description="{Binding Title, StringFormat='削除: {0}'}" AutomationId="delete" CommandParameter="{Binding .}" Clicked="OnDeleteRecordingClicked"/>
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+
+        <!-- 版: the logics and packs on the car -->
+        <CollectionView x:Name="VersionsView" Grid.Row="2" IsVisible="False" ItemsSource="{Binding InstalledVersions}" AutomationId="versions">
+            <CollectionView.Header>
+                <VerticalStackLayout Spacing="10" Padding="0,0,0,10">
+                    <Border Style="{StaticResource Card}">
+                        <VerticalStackLayout Spacing="8">
+                            <Button Text="ファイルを選んで車に送る…" LineBreakMode="WordWrap" AutomationId="push" Style="{StaticResource Primary}" IsEnabled="{Binding CanChangeVersions}" Clicked="OnSendFileClicked"/>
+                            <Label Text="ロジック／データのフォルダ（manifest.json を含む）か、自分のプログラムのフォルダ（drive.py を含む）を ZIP にしたもの。drive.py だけでも送れます。プログラムは送ると使用中になります。" Style="{StaticResource Muted.Label}"/>
+                            <Label Text="{Binding PushStatus}" AutomationId="push-status"/>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Text="データを戻す" LineBreakMode="WordWrap" AutomationId="rollback-pack" IsEnabled="{Binding CanChangeVersions}" Clicked="OnRollbackPackClicked"/>
+                                <Button Grid.Column="1" Text="ロジックを戻す" LineBreakMode="WordWrap" IsEnabled="{Binding CanChangeVersions}" Clicked="OnRollbackLogicClicked"/>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                    <Label Text="車にある版" Style="{StaticResource Section}"/>
+                </VerticalStackLayout>
+            </CollectionView.Header>
+            <CollectionView.EmptyView>
+                <Label Text="接続すると表示します" Style="{StaticResource Muted.Label}"/>
+            </CollectionView.EmptyView>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="core:VersionItem">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Padding="0,6">
+                        <VerticalStackLayout VerticalOptions="Center">
+                            <Label Text="{Binding Title}"/>
+                            <Label Text="{Binding Details}" Style="{StaticResource Muted.Label}"/>
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="使う" SemanticProperties.Description="{Binding Title, StringFormat='使う: {0}'}" IsVisible="{Binding CanActivate}" CommandParameter="{Binding .}" Clicked="OnActivateClicked" VerticalOptions="Start"/>
+                        <Button Grid.Column="2" Text="削除" SemanticProperties.Description="{Binding Title, StringFormat='削除: {0}'}" IsVisible="{Binding CanDelete}" CommandParameter="{Binding .}" Clicked="OnDeleteVersionClicked" VerticalOptions="Start"/>
                     </Grid>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
@@ -148,20 +191,20 @@
                             <Label Text="手動の最大出力"/>
                             <Label Grid.Column="1" Text="{Binding ManualMaxDrive}" FontAttributes="Bold"/>
                         </Grid>
-                        <Slider Maximum="255" Minimum="26" Value="{Binding ManualMaxDrive}" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="manual-max"/>
+                        <Slider Maximum="255" Minimum="26" Value="{Binding ManualMaxDrive}" SemanticProperties.Description="手動の最大出力" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="manual-max"/>
                         <Grid ColumnDefinitions="2*,3*">
                             <Label Text="手動の加速"/>
                             <Label Grid.Column="1" Text="{Binding ManualAccelText}" FontAttributes="Bold" HorizontalTextAlignment="End"/>
                         </Grid>
-                        <Slider Maximum="1020" Minimum="0" Value="{Binding ManualAccel}" IsEnabled="{Binding DriveSettingsEnabled}"/>
+                        <Slider Maximum="1020" Minimum="0" Value="{Binding ManualAccel}" SemanticProperties.Description="手動の加速" IsEnabled="{Binding DriveSettingsEnabled}"/>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="自動の最大出力"/>
                             <Label Grid.Column="1" Text="{Binding AutoLimit}" FontAttributes="Bold"/>
                         </Grid>
-                        <Slider Maximum="255" Minimum="0" Value="{Binding AutoLimit}" IsEnabled="{Binding DriveSettingsEnabled}"/>
+                        <Slider Maximum="255" Minimum="0" Value="{Binding AutoLimit}" SemanticProperties.Description="自動の最大出力" IsEnabled="{Binding DriveSettingsEnabled}"/>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="パッドの横位置で操舵の強さを変える" VerticalOptions="Center"/>
-                            <Switch Grid.Column="1" IsToggled="{Binding PadSteerStrength}" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="pad-steer"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding PadSteerStrength}" SemanticProperties.Description="パッドの横位置で操舵の強さを変える" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="pad-steer"/>
                         </Grid>
                         <Label Text="{Binding DriveSettingsNote}" Style="{StaticResource Muted.Label}"/>
                         <Label Style="{StaticResource Muted.Label}" Text="{Binding StartupMode, StringFormat='起動時のモード: {0}'}"/>
@@ -172,11 +215,11 @@
                         <Label Text="表示" Style="{StaticResource Section}"/>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="画像を表示" VerticalOptions="Center"/>
-                            <Switch Grid.Column="1" IsToggled="{Binding ShowImage}"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding ShowImage}" SemanticProperties.Description="画像を表示"/>
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="判断を重ねる" VerticalOptions="Center"/>
-                            <Switch Grid.Column="1" IsToggled="{Binding ShowOverlay}"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding ShowOverlay}" SemanticProperties.Description="判断を重ねる"/>
                         </Grid>
                     </VerticalStackLayout>
                 </Border>
@@ -185,12 +228,12 @@
                         <Label Text="接続" Style="{StaticResource Section}"/>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="接続時に車の Wi-Fi へつなぐ" VerticalOptions="Center"/>
-                            <Switch Grid.Column="1" IsToggled="{Binding JoinWifi}" IsEnabled="{Binding Idle}" AutomationId="join-wifi"/>
+                            <Switch Grid.Column="1" IsToggled="{Binding JoinWifi}" SemanticProperties.Description="接続時に車の Wi-Fi へつなぐ" IsEnabled="{Binding Idle}" AutomationId="join-wifi"/>
                         </Grid>
                         <Label Text="車の Wi-Fi の名前（SSID）" Style="{StaticResource Muted.Label}"/>
-                        <Entry Text="{Binding Ssid}" IsEnabled="{Binding Idle}" AutomationId="ssid" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                        <Entry Text="{Binding Ssid}" SemanticProperties.Hint="車の Wi-Fi の名前（SSID）" IsEnabled="{Binding Idle}" AutomationId="ssid" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
                         <Label Text="車のアドレス" Style="{StaticResource Muted.Label}"/>
-                        <Entry Text="{Binding Host}" IsEnabled="{Binding Idle}" AutomationId="host" Keyboard="Url" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                        <Entry Text="{Binding Host}" SemanticProperties.Hint="車のアドレス" IsEnabled="{Binding Idle}" AutomationId="host" Keyboard="Url" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
                         <Label x:Name="VersionLabel" Style="{StaticResource Muted.Label}"/>
                     </VerticalStackLayout>
                 </Border>

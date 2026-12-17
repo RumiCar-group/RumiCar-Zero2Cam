@@ -17,6 +17,7 @@ One repository holds the car side (C++), the PC drive manager (C# / .NET 10), th
 |---|---|
 | `car/` | Car side: `rumicar-core` (control loop, hardware control, networking, hot-swap mechanism), the driving logics `tof_drive`, `cam_drive` and `py_drive` (shared libraries; `py_drive` executes a Python program written by the user), the bundled packs `base-tof`, `cam-base` and `py-sample`, the learning and replay tools, unit tests, Debian package and SD-card image builds |
 | `pc/` | PC side: `RumiCar.Protocol` (wire formats, manifests, recording), `RumiCar.Protocol.Tests`, `RumiCar.DriveManager` (WPF drive manager) |
+| `mobile/` | The drive manager for iPhone and Android (in development, [section 13](#13-the-drive-manager-for-iphone-and-android-in-development)), its car stand and tests |
 | `docs/` | The specification and the design record (both .docx, in Japanese; published for educational use), the figure sources (`docs/figures`, Mermaid, Japanese and English) |
 | `.github/workflows/` | CI (`car.yml`: Debian 13 arm64/amd64 and the SD-card image, `pc.yml`: Windows, `release.yml`: releases from tags) |
 
@@ -738,6 +739,27 @@ The videos are made by `docs/videos/make_videos.py` (Pillow + ffmpeg). When a de
 
 ---
 
+## 13. The drive manager for iPhone and Android (in development)
+
+An application that connects an iPhone (iOS 15 or later) or an Android phone (10 or later) to the same car as the PC's drive manager. The car needs no change. **Only one device can be connected to the car**, so press 切断 (disconnect) in the PC application first. It is not in the stores yet (to build it, see "Building the iPhone and Android application"). Its screens are in Japanese.
+
+| Tab | Contents |
+|---|---|
+| 走行 (drive) | Camera image with the detections, driving mode, pad for manual driving (press and drag; releasing stops). Sideways, the image and the pad are next to each other |
+| 状態 (status) | State of the car, versions in use, cause of the last loss of connection |
+| 収録 (record) | Start and stop recording, list of the recordings on the phone. 送る (send) makes one ZIP file, to be unpacked into `RumiCarData/sessions` on the PC |
+| 版 (versions) | Logics and packs on the car: list, switch, delete, send. A file to send is a ZIP file of a folder with `manifest.json` or `drive.py`, or a `drive.py` by itself |
+| 設定 (settings) | Drive settings (kept by the car), display, the car's Wi-Fi name (SSID) and address |
+| ログ (log) | Operations and communication, newest first |
+
+Differences from the PC:
+
+- **Wi-Fi**: 接続 (connect) asks the phone to join the car's Wi-Fi, and the system shows its own dialog. Joining it in the system's settings beforehand works as well. When Android says that the network has no internet access and asks whether to stay connected, answer yes. An iPhone also asks once for permission to find devices on the local network. When the application joined it, 切断 (disconnect) returns the phone to the Wi-Fi it was on; when it was joined in the settings, change it back there. After an interruption, when the Wi-Fi was joined in the settings, the application waits for the phone to return to it and connects again; otherwise it asks for the Wi-Fi again (the system's dialog may appear).
+- **Application in the background**: the connection and the recording end, and the application connects again when it returns. A car in manual mode stops. **A car in auto mode drives on**, as when the PC loses the connection.
+- **Emergency stop**: pressed while the link is interrupted, it is sent as soon as the connection is back. This application never clears it except with 解除 (clear), also after it has been closed and started again. Before it has been sent, 解除 takes it back without a connection as well. Another application that connects (the PC, for example) may clear it: by its user, or automatically when the car takes it for an e-stop caused by the link.
+- **Camera image**: when no new image arrives for a second, the old one is removed and 画像を待っています (waiting for images) is shown.
+- **Recording**: it does not start by itself unless set to (about 1 GB per hour). One started with 収録開始 goes on as another recording after an interruption (not after more than 10 minutes in the background). Videos and SD cards are made with the PC application.
+
 # For developers
 
 ## Building the car side (Raspberry Pi OS Lite 64-bit / Debian 13)
@@ -824,6 +846,28 @@ The installer is made with [NSIS](https://nsis.sourceforge.io/) (3.x, zlib/libpn
 ```sh
 makensis -INPUTCHARSET UTF8 -DVERSION=0.8.0 -DSOURCE=<publish>\RumiCarDriveManager.exe -DOUTFILE=RumiCarDriveManager-v0.8.0-win-x64-setup.exe pc/installer/RumiCarDriveManager.nsi
 ```
+
+## Building the iPhone and Android application (.NET 10 SDK, MAUI)
+
+| Folder | Contents |
+|---|---|
+| `mobile/RumiCar.Mobile` | The screens, and the Wi-Fi handling of each system (.NET MAUI) |
+| `mobile/RumiCar.Mobile.Core` | Everything but the screens (connection, reconnection, manual driving, recording, sending versions), on top of `pc/RumiCar.Protocol` |
+| `mobile/car-stand` | The real `rumicar-core` on a computer, with stand-ins for GPIO, the I2C ToF sensors and the camera |
+| `mobile/RumiCar.Mobile.Core.Tests` | Tests against that `rumicar-core` over TCP; what the car does is read from its PWM output |
+| `mobile/ui-test` | Tests that operate the application on an emulator or simulator through its screen |
+
+```sh
+cd mobile
+# Android (Linux, Windows, Mac)
+dotnet workload install maui-android
+dotnet publish RumiCar.Mobile -p:MobilePlatform=android -f net10.0-android -c Release
+# Car stand and communication tests (Linux)
+car-stand/run.sh --build-only /tmp/stand
+dotnet run --project RumiCar.Mobile.Core.Tests -c Release -- /tmp/stand ..
+```
+
+The iPhone application needs a Mac with the Xcode that belongs to the version of the iOS workload (otherwise the build stops and names it). Joining the car's Wi-Fi uses the Hotspot Configuration and Access Wi-Fi Information capabilities of the App ID. CI (`mobile.yml`) builds the Android APK and an unsigned iPhone application, and tests them on an emulator and a simulator.
 
 ## SD-card image and Releases
 

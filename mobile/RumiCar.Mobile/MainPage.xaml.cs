@@ -10,7 +10,7 @@ public partial class MainPage : ContentPage
     private readonly DriveSession _session;
     private readonly CameraDrawable _camera = new() { Note = "未接続" };
     private readonly PadDrawable _pad = new();
-    private bool? _landscape;
+    private (bool Landscape, bool Narrow)? _arranged;
     private bool _detached;
 
     public MainPage(DriveSession session)
@@ -27,6 +27,12 @@ public partial class MainPage : ContentPage
         session.PadMarkerChanged += ShowMarker;
         session.RecordingsChanged += ListRecordings;
         session.State.PropertyChanged += OnStateChanged;
+#if ANDROID
+        // After the keyboard has closed, MAUI sometimes leaves the page without its bottom inset: the pad then reaches
+        // into the strip of the system's home gesture.  Asked for again once the page has its new size.
+        Root.SizeChanged += (_, _) => Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(300),
+            () => (Root.Handler?.PlatformView as Android.Views.View)?.RequestApplyInsets());
+#endif
         ShowTab(0);
     }
 
@@ -45,17 +51,22 @@ public partial class MainPage : ContentPage
 
     // --- layout: upright the pad is under the image, sideways beside it ------------------------
 
+    /// <summary>Sideways on a small phone there is no room for the connection's state beside the buttons: it goes under them.</summary>
+    private const double NarrowWidth = 760;
+
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
         var landscape = width > height;
-        if (landscape == _landscape) return;
-        _landscape = landscape;
-        Arrange(landscape);
+        var narrow = landscape && width < NarrowWidth;
+        if (_arranged == (landscape, narrow)) return;
+        _arranged = (landscape, narrow);
+        _session.PadUp();   // the pad goes elsewhere under the finger
+        Arrange(landscape, narrow);
     }
 
-    private void Arrange(bool landscape)
+    private void Arrange(bool landscape, bool narrow)
     {
         if (landscape)
         {
@@ -64,9 +75,13 @@ public partial class MainPage : ContentPage
             Root.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)];
             Grid.SetRow(Tabs, 0);
             Grid.SetColumn(Header, 1);
-            Header.RowDefinitions = [new(GridLength.Auto)];
-            Header.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(124)), new(GridLength.Auto)];
-            Place(ConnectionLabel, 0, 0);
+            Header.RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto)];
+            Header.RowSpacing = narrow ? 4 : 0;
+            Header.ColumnDefinitions = narrow
+                ? [new(new GridLength(0)), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)]
+                : [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(128)), new(GridLength.Auto)];
+            Place(ConnectionLabel, narrow ? 1 : 0, 0);
+            Grid.SetColumnSpan(ConnectionLabel, narrow ? 4 : 1);
             Place(ConnectButton, 0, 1);
             Place(EStopButton, 0, 2);
             Place(EStopClearButton, 0, 3);
@@ -82,8 +97,10 @@ public partial class MainPage : ContentPage
             Grid.SetRow(Tabs, 1);
             Grid.SetColumn(Header, 0);
             Header.RowDefinitions = [new(GridLength.Auto), new(new GridLength(52))];
+            Header.RowSpacing = 8;
             Header.ColumnDefinitions = [new(new GridLength(2, GridUnitType.Star)), new(GridLength.Star)];
             Place(ConnectionLabel, 0, 0);
+            Grid.SetColumnSpan(ConnectionLabel, 1);
             Place(ConnectButton, 0, 1);
             Place(EStopButton, 1, 0);
             Place(EStopClearButton, 1, 1);
@@ -92,7 +109,7 @@ public partial class MainPage : ContentPage
             Place(Camera, 0, 0);
             Place(DriveControls, 1, 0);
         }
-        foreach (View body in new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
+        foreach (View body in new View[] { DriveView, StatusView, RecordingsView, VersionsView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
     }
 
     private static void Place(View view, int row, int column)
@@ -105,7 +122,7 @@ public partial class MainPage : ContentPage
 
     private void ShowTab(int index)
     {
-        var bodies = new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView };
+        var bodies = new View[] { DriveView, StatusView, RecordingsView, VersionsView, SettingsView, LogView };
         _session.PadUp();   // the pad may go out of sight under the finger
         for (var i = 0; i < bodies.Length; i++)
         {
@@ -114,6 +131,7 @@ public partial class MainPage : ContentPage
             button.FontAttributes = i == index ? FontAttributes.Bold : FontAttributes.None;
             button.BorderColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Line"];
             button.TextColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Text"];
+            SemanticProperties.SetDescription(button, i == index ? button.Text + "、選択中" : button.Text);
         }
         ListRecordings();
     }
@@ -198,6 +216,55 @@ public partial class MainPage : ContentPage
         }
         ListRecordings();
     }
+
+    // --- versions -----------------------------------------------------------------------------------------
+
+    private async void OnSendFileClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            // No filter: how a ZIP or Python file is called differs between the sources a phone offers.
+            var picked = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "車に送るファイル（ZIP または drive.py）" });
+            if (picked is null) return;
+            // The picker may have put the application in the background: the connection is made again first.
+            for (var i = 0; i < 100 && !_session.State.CanChangeVersions; i++) await Task.Delay(100);
+            if (!_session.State.CanChangeVersions)
+            {
+                _session.State.PushStatus = "送信できません: 車に接続していません";
+                return;
+            }
+            using var content = new MemoryStream();   // a ZIP file is read from its end, which not every source can do
+            await using (var stream = await picked.OpenReadAsync())
+            {
+                var buffer = new byte[81920];
+                for (int n; (n = await stream.ReadAsync(buffer)) > 0;)
+                {
+                    content.Write(buffer, 0, n);
+                    if (content.Length > SendFile.MaxBytes) throw new InvalidDataException($"ファイルが大きすぎます（{SendFile.MaxBytes / (1024 * 1024)} MB まで）");
+                }
+            }
+            content.Position = 0;
+            await _session.SendFileAsync(content, picked.FileName, Path.Combine(FileSystem.CacheDirectory, "send"));
+        }
+        catch (Exception ex)
+        {
+            _session.State.PushStatus = "ファイルを読めません: " + ex.Message;
+        }
+    }
+
+    private async void OnActivateClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Button)?.CommandParameter is VersionItem item) await _session.ActivateAsync(item);
+    }
+
+    private async void OnDeleteVersionClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Button)?.CommandParameter is not VersionItem item) return;
+        if (await DisplayAlertAsync("削除の確認", $"{item.Title} を車から削除します。よろしいですか？", "削除", "キャンセル")) await _session.DeleteVersionAsync(item);
+    }
+
+    private async void OnRollbackPackClicked(object? sender, EventArgs e) => await _session.RollbackAsync("pack");
+    private async void OnRollbackLogicClicked(object? sender, EventArgs e) => await _session.RollbackAsync("logic");
 
     /// <summary>Back (Android): to 「走行」 first; while the car is in use it does not close the application.</summary>
     protected override bool OnBackButtonPressed()

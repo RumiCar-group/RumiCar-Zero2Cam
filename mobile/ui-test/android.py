@@ -147,6 +147,20 @@ def touch(action, x, y):
         adb("shell", "input", "motionevent", action, str(int(x)), str(int(y) + dy))
 
 
+def pick_download(name):
+    """The system's file picker: the file in the Download folder."""
+    for _ in range(3):
+        try:
+            _, bounds = find(name, wait=6)
+            tap_at(bounds)
+            return
+        except RuntimeError:
+            picture("13b-picker")
+            tap("Show roots")   # the picker opened another place: its menu, then Downloads
+            tap("Downloads")
+    raise RuntimeError(name + " is not in the file picker")
+
+
 def wifi_ready():
     """An emulator's Wi-Fi sometimes does not come up, or loses its address: switched off and on until this computer answers over it."""
     for attempt in range(20):
@@ -187,6 +201,65 @@ def wifi_lost():
     raise RuntimeError("the emulator's Wi-Fi cannot be switched off")
 
 
+def dp(value):
+    return value * int(re.findall(r"\d+", adb("shell", "wm", "density"))[-1]) / 160
+
+
+def screen_height():
+    return int(re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1][1])
+
+
+def in_reach(name, width, height):
+    """The element is whole on a screen of this size, and large enough for a finger."""
+    _, (x1, y1, x2, y2) = find(name)
+    ok = x1 >= 0 and y1 >= 0 and x2 <= width and y2 <= height and min(x2 - x1, y2 - y1) >= dp(48) - 2
+    if not ok:
+        print(f"     {name}: {(x1, y1, x2, y2)} of {width}x{height}", flush=True)
+    return ok
+
+
+def small_screen_large_text():
+    """A phone of 360 x 640 dp with the largest text and the dark theme, upright and sideways; connected, the pad in manual mode."""
+    try:
+        adb("shell", "cmd", "uimode", "night", "yes")
+        adb("shell", "wm", "size", "1080x1920")
+        adb("shell", "wm", "density", "480")
+        adb("shell", "settings", "put", "system", "font_scale", "2.0")   # Android makes the page anew for it
+        time.sleep(5)
+        # Started anew, as on a phone of that size (MAUI keeps the density that it was started with).
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+        find("connect", wait=90)
+        press_connect()
+        check("large text: connected", lambda: find("connection")[0].get("text") == "接続済み", 30)
+        for rotation, width, height in (("0", 1080, 1920), ("1", 1920, 1080)):
+            adb("shell", "settings", "put", "system", "user_rotation", rotation)
+            time.sleep(3)
+            # Not 「状態」: it changes all the time, and the screen cannot be read.
+            for tab in ("tab-recordings", "tab-versions", "tab-settings", "tab-log", "tab-drive"):
+                tap(tab)
+                time.sleep(1)
+                picture(f"20-small-{rotation}-{tab}")
+                for name in ("estop", "estop-clear", "connect"):
+                    check(f"small screen, rotation {rotation}, {tab}: {name} in reach", lambda: in_reach(name, width, height), 3)
+            tap("mode-manual")
+            time.sleep(1)
+            _, (x1, y1, x2, y2) = find("pad")
+            check(f"small screen, rotation {rotation}: the pad is at least 70 dp high", lambda: y2 - y1 >= dp(70), 0)
+            touch("DOWN", (x1 + x2) / 2, y1 + 10)
+            check(f"small screen, rotation {rotation}: the pad drives", lambda: drive() > 0.3)
+            touch("UP", (x1 + x2) / 2, y1 + 10)
+            check("finger off: the car stops", lambda: drive() == 0, 1)
+    finally:
+        adb("shell", "settings", "put", "system", "user_rotation", "0")
+        adb("shell", "settings", "put", "system", "font_scale", "1.0")
+        adb("shell", "wm", "density", "reset")
+        adb("shell", "wm", "size", "reset")
+        adb("shell", "cmd", "uimode", "night", "no")
+        time.sleep(5)
+    check("the usual screen again: connected", lambda: find("connection")[0].get("text") == "接続済み", 30)
+
+
 def main():
     adb("wait-for-device")
     # As with the car's access point: the Wi-Fi has no internet, so the mobile network is the phone's default one.
@@ -219,6 +292,8 @@ def main():
     adb("shell", "input", "swipe", "500", "1500", "500", "300", "300")
     time.sleep(1)
     picture("02-settings")
+    switches = [n for n in nodes() if n.get("class", "").endswith("Switch")]
+    check("the switches have names for TalkBack", lambda: switches and all(n.get("content-desc") for n in switches), 0)
     _, (x1, y1, x2, y2) = find("host")
     adb("shell", "input", "tap", str(x2 - 20), str((y1 + y2) // 2))
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
@@ -237,9 +312,13 @@ def main():
     print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-700", check=False))
     time.sleep(2)
     picture("03-connected")
+    check("the screen stays on while connected", lambda: "WindowManager" in adb("shell", "dumpsys power | grep SCREEN_BRIGHT_WAKE_LOCK", check=False))
+    _, before = find("pad")
     tap("mode-manual")
     time.sleep(1)
     _, (x1, y1, x2, y2) = find("pad")
+    check("the pad stays in its place when the text above it changes", lambda: (x1, y1, x2, y2) == before, 0)
+    check("after the keyboard: the pad ends above the strip of the home gesture (24 dp)", lambda: y2 <= screen_height() - dp(24), 0)
     _, (ex1, ey1, ex2, ey2) = find("estop")
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
 
@@ -285,6 +364,38 @@ def main():
     check("drives on a new press", lambda: drive() > 0.3)
     touch("UP", cx, y1 + 10)
 
+    # A recording, and the system's share sheet with its ZIP file.
+    tap("tab-recordings")
+    tap("record")
+    time.sleep(3)
+    picture("10-recording")
+    tap("record")
+    check("the recording is in the list", lambda: any("フレーム（画像" in (n.get("text") or "") and "停止" not in n.get("text") for n in nodes()), 5)
+    picture("11-recordings")
+    tap("send")
+    check("the share sheet offers the ZIP file", lambda: any(re.search(r"RumiCar_\d{8}-\d{6}\.zip", n.get("text") or "") and n.get("package") != PACKAGE for n in nodes()), 15)
+    picture("12-share")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check("connected after the share sheet", lambda: find("connection")[0].get("text") == "接続済み", 20)
+
+    # Another pack from the list, then a driving program picked from the phone's files.
+    tap("tab-versions")
+    find("車にある版")
+    picture("13-versions")
+    current = lambda: os.path.basename(os.readlink(os.path.join(work, "state", "current", "pack")))  # noqa: E731
+    tap("使う")
+    check("「使う」: another pack runs", lambda: current() != "stand-cam-0.1.0", 10)
+    sample = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "car", "packs", "py-sample", "drive.py")
+    adb("push", sample, "/sdcard/Download/drive.py")
+    tap("push")
+    pick_download("drive.py")
+    check("a drive.py from the phone's files runs on the car", lambda: current().startswith("drive-2"), 30)
+    time.sleep(2)
+    picture("14-sent")
+    check("connected after the picker", lambda: find("connection")[0].get("text") == "接続済み", 20)
+    tap("tab-drive")
+    time.sleep(1)
+
     # The phone loses the car's Wi-Fi while driving (an emulator has the mobile network besides).
     for _ in range(3):
         touch("DOWN", cx, y1 + 10)
@@ -309,6 +420,8 @@ def main():
     touch("UP", (x1 + x2) / 2, y1 + 10)
     adb("shell", "settings", "put", "system", "user_rotation", "0")
     time.sleep(3)
+
+    small_screen_large_text()
 
     _, tab_drive = find("tab-drive")
     _, tab_status = find("tab-status")
