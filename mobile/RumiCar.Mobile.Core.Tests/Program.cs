@@ -197,7 +197,9 @@ ui.Run(async () =>
     await session.SendFileAsync(new MemoryStream("not a zip"u8.ToArray()), "photo.zip", send);
     await Check("a file that is no ZIP is refused", () => state.PushStatus.Contains("ZIP ファイルとして読めません", StringComparison.Ordinal));
     await session.SendFileAsync(Zip(Path.Combine(root, "car", "packs", "cam-base"), "../../"), "evil.zip", send);
-    await Check("paths out of the folder are refused", () => state.PushStatus.Contains("パスが正しくありません", StringComparison.Ordinal) && !File.Exists(Path.Combine(send, "manifest.json")));
+    await Check("paths out of the folder are refused", () => state.PushStatus.StartsWith("送信できません: ZIP ファイルの中のパスが正しくありません", StringComparison.Ordinal) && !File.Exists(Path.Combine(send, "manifest.json")));
+    await session.SendFileAsync(new MemoryStream("import no_such_module\n"u8.ToArray()), "broken.py", send);
+    await Check("a program with a mistake: told, and the pack before runs on", () => state.PushStatus.Contains("使用できません", StringComparison.Ordinal) && state.PushStatus.Contains("stand-cam-0.1.0", StringComparison.Ordinal) && state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal), 0);
     await session.SendFileAsync(Zip(Path.Combine(root, "car", "deploy"), ""), "other.zip", send);
     await Check("a ZIP file with something else is refused", () => state.PushStatus.Contains("manifest.json も drive.py も", StringComparison.Ordinal));
     await Check("the camera pack still runs", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal), 0);

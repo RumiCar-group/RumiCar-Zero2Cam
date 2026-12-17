@@ -37,7 +37,7 @@ public static class SendFile
     /// <param name="IsProgram">Made from a drive.py: to be activated at once, as on the PC.</param>
     public sealed record Prepared(string Directory, VersionPush.Plan Plan, bool IsProgram);
 
-    /// <summary>Unpacks and checks the file in a new folder under <paramref name="work"/>.  Throws <see cref="InvalidDataException"/> with a message for the user.</summary>
+    /// <summary>Unpacks and checks the file in a new folder under <paramref name="work"/>.  Throws <see cref="InvalidDataException"/> or <see cref="IOException"/> with a message for the user.</summary>
     public static Prepared Prepare(Stream file, string fileName, string work, DateTime now)
     {
         if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
@@ -60,6 +60,9 @@ public static class SendFile
         return new Prepared(pack.StagingDirectory, VersionPush.Prepare(pack.StagingDirectory), true);
     }
 
+    /// <summary>A ZIP file that is readable but not taken, with the words for the user.</summary>
+    private sealed class Refused(string message) : IOException(message);
+
     private static void Unpack(Stream file, string folder)
     {
         try
@@ -67,18 +70,18 @@ public static class SendFile
             using var zip = new ZipArchive(file, ZipArchiveMode.Read);
             // The additions of a Mac's ZIP files are not part of what was packed.
             var entries = zip.Entries.Where(e => !e.FullName.StartsWith("__MACOSX/", StringComparison.Ordinal) && e.Name != ".DS_Store" && e.Name != "Thumbs.db").ToList();
-            if (entries.Sum(e => e.Length) > MaxBytes) throw new InvalidDataException($"大きすぎます（展開後 {MaxBytes / (1024 * 1024)} MB まで）");
+            if (entries.Sum(e => e.Length) > MaxBytes) throw new Refused($"大きすぎます（展開後 {MaxBytes / (1024 * 1024)} MB まで）");
             var inside = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
             foreach (var entry in entries)
             {
                 var target = Path.GetFullPath(Path.Combine(folder, entry.FullName.Replace('\\', '/')));   // some Windows tools write '\'
-                if (!target.StartsWith(inside, StringComparison.Ordinal)) throw new InvalidDataException("ZIP ファイルの中のパスが正しくありません: " + entry.FullName);
+                if (!target.StartsWith(inside, StringComparison.Ordinal)) throw new Refused("ZIP ファイルの中のパスが正しくありません: " + entry.FullName);
                 if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\')) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 entry.ExtractToFile(target);
             }
         }
-        catch (InvalidDataException e) when (e.Message.Length > 0 && e.Message[0] < 0x80)
+        catch (InvalidDataException e)
         {
             throw new InvalidDataException("ZIP ファイルとして読めません（" + e.Message + "）");
         }

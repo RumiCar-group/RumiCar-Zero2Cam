@@ -872,8 +872,11 @@ public sealed class DriveSession
             await VersionPush.PushAsync(prepared.Directory, plan, car.RequestAsync, car.NextId, progress, CancellationToken.None);
             State.AddLog("送信完了: " + plan.DirectoryName);
             await RefreshVersionsAsync();
-            if (prepared.IsProgram) await ActivateNowAsync("pack", plan.DirectoryName);
-            State.PushStatus = $"送信完了: {plan.DirectoryName}" + (prepared.IsProgram ? "（「自動」で走行を開始します）" : "（「使う」で切り替え）");
+            // The car loads a program before it takes it: one with a mistake is on the car then, but not in use.
+            var refusal = prepared.IsProgram ? await ActivateNowAsync("pack", plan.DirectoryName) : null;
+            State.PushStatus = !prepared.IsProgram ? $"送信完了: {plan.DirectoryName}（「使う」で切り替え）"
+                : refusal is null ? $"送信完了: {plan.DirectoryName} を使用中です（「自動」で走行を開始します）"
+                : $"{plan.DirectoryName} を送信しましたが、使用できません。車は元の版（{_currentPack}）のままです: {refusal}";
         }
         catch (Exception ex)
         {
@@ -882,19 +885,24 @@ public sealed class DriveSession
         }
     });
 
-    public Task ActivateAsync(VersionItem item) => ChangeVersionsAsync(() => ActivateNowAsync(item.Version.Kind, item.Version.DirectoryName));
+    public Task ActivateAsync(VersionItem item) => ChangeVersionsAsync(async () =>
+    {
+        var refusal = await ActivateNowAsync(item.Version.Kind, item.Version.DirectoryName);
+        State.PushStatus = refusal is null ? item.Version.DirectoryName + " に切り替えました" : "切り替えできません: " + refusal;
+    });
 
-    /// <summary>Activates one version, bringing the other half along when it belongs to another logic.</summary>
-    private async Task ActivateNowAsync(string kind, string name)
+    /// <summary>Activates one version, bringing the other half along when it belongs to another logic.  Null when done, otherwise why not.</summary>
+    private async Task<string?> ActivateNowAsync(string kind, string name)
     {
         var installed = Installed;
         var selected = installed.FirstOrDefault(v => v.Kind == kind && v.DirectoryName == name);
-        if (selected is null) { State.AddLog("切り替え: " + name + " が車の一覧にありません"); return; }
+        if (selected is null) return name + " が車の一覧にありません";
         var step = ActivationPlanner.Plan(selected, installed, _currentLogic, _currentPack);
-        if (step.Error is not null) { State.AddLog("切り替え: " + step.Error); State.PushStatus = step.Error; return; }
+        if (step.Error is not null) { State.AddLog("切り替え: " + step.Error); return step.Error; }
         if (step.Note is not null) State.AddLog("切り替え: " + step.Note);
-        if (step.IsPair) await SendAsync(car => ControlCodec.ActivatePair(car.NextId(), step.Logic!, step.Pack!), $"切り替え {step.Logic} + {step.Pack}");
-        else await SendAsync(car => ControlCodec.Activate(car.NextId(), step.Kind!, step.Name!), "切り替え " + step.Name);
+        return step.IsPair
+            ? await SendAsync(car => ControlCodec.ActivatePair(car.NextId(), step.Logic!, step.Pack!), $"切り替え {step.Logic} + {step.Pack}")
+            : await SendAsync(car => ControlCodec.Activate(car.NextId(), step.Kind!, step.Name!), "切り替え " + step.Name);
     }
 
     /// <param name="kind">"logic" or "pack"; both when the previous one belongs to another logic than what stays.</param>
