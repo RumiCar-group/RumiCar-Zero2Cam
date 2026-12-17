@@ -131,7 +131,7 @@ def main():
     tap("tab-drive")
 
     tap("connect")
-    check("connected", lambda: find("connection")[0].get("text") == "接続", 20)
+    check("connected", lambda: find("connection")[0].get("text") == "接続済み", 20)
     time.sleep(2)
     picture("03-connected")
     tap("mode-manual")
@@ -173,7 +173,7 @@ def main():
     check("home: the car stops", lambda: drive() == 0, 2)
     time.sleep(3)
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
-    check("back: connected again", lambda: find("connection")[0].get("text") == "接続", 20)
+    check("back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 20)
     time.sleep(1)
     touch("DOWN", cx, y1 + 10)
     check("drives on a new press", lambda: drive() > 0.3)

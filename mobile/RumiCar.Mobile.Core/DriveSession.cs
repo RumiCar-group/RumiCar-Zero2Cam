@@ -217,7 +217,7 @@ public sealed class DriveSession
         _abiWarned = false;
         _connecting = null;
         State.Phase = LinkPhase.Connected;
-        State.ConnectionState = "接続";
+        State.ConnectionState = "接続済み";
         await AfterConnectAsync(car, reconnecting);
         return (true, false);
     }

@@ -5,8 +5,8 @@
              x:Class="RumiCar.Mobile.MainPage"
              x:DataType="core:DriveState"
              BackgroundColor="{StaticResource Window}"
-             SafeAreaEdges="Container">
-    <Grid x:Name="Root" Padding="12,8" RowSpacing="8" RowDefinitions="Auto,Auto,*">
+             SafeAreaEdges="All">
+    <Grid x:Name="Root" Padding="12,8" RowSpacing="8" ColumnSpacing="10" RowDefinitions="Auto,Auto,*">
 
         <!-- Always in reach: connection and emergency stop (laid out by Arrange) -->
         <Grid x:Name="Header" Grid.Row="0" ColumnSpacing="8" RowSpacing="8">

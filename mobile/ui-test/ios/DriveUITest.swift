@@ -87,7 +87,7 @@ final class DriveUITest: XCTestCase {
         element("tab-drive").tap()
 
         element("connect").tap()
-        waitFor("connected", 20) { self.element("connection").label == "接続" }
+        waitFor("connected", 20) { self.element("connection").label == "接続済み" }
         sleep(2)
         picture("03-connected")
         element("mode-manual").tap()
@@ -114,7 +114,7 @@ final class DriveUITest: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
-        waitFor("back from the background: connected again", 20) { self.element("connection").label == "接続" }
+        waitFor("back from the background: connected again", 20) { self.element("connection").label == "接続済み" }
         sleep(1)
         (low, high) = pressPad(0.5, 0.02, 1)
         waitFor("drives on a new press", 0) { high > 0.3 }
