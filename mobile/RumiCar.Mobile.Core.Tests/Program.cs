@@ -16,12 +16,13 @@ var ui = new UiThread();
 ui.Run(async () =>
 {
     using var car = new Car(work, root);
+    var data = Path.Combine(Path.GetTempPath(), "rumicar-mobile-test-" + Environment.ProcessId);
     car.SetThrottled("0");
     car.Start();
 
     var network = new Network();
     var state = new DriveState { Host = "127.0.0.1" };
-    var session = new DriveSession(state, network, ui.Post, "0.8.0");
+    var session = new DriveSession(state, network, ui.Post, "0.8.0") { DataRoot = data };
     var frames = 0;
     IReadOnlyList<OverlayBox> boxes = [];
     var stale = 0;
@@ -138,6 +139,27 @@ ui.Run(async () =>
     await Check("the new cap and the steering strength", () => car.Drive is var (f, r) && Math.Abs(f - r - 100 / 255.0) < 0.01 && state.Command.StartsWith("RC_steer(RIGHT, 128)", StringComparison.Ordinal));
     session.PadUp();
 
+    Console.WriteLine("--- recording");
+    var listChanges = 0;
+    session.RecordingsChanged += () => listChanges++;
+    state.Scenario = "壁のみ/試験";
+    session.ToggleRecording();
+    await Check("recording", () => state.Recording && Directory.Exists(session.RecordingDirectory));
+    await Task.Delay(2000);
+    session.ToggleRecording();
+    await Check("stopped", () => !state.Recording && listChanges == 1);
+    var recordings = Recordings.List(data);
+    await Check("in the list with its scenario and length", () => recordings is [{ Scenario: "壁のみ/試験", Frames: >= 35, Images: >= 30, Length.TotalSeconds: > 1.5 }]);
+    var description = File.ReadAllText(Path.Combine(recordings[0].Directory, "session.json"));
+    await Check("the description names the car and its pack", () => description.Contains("\"core_version\": \"0.8.0+stand\"") && description.Contains("\"id\": \"stand-cam\"") && description.Contains("\"mode_at_start\": \"manual\""));
+    var zip = Recordings.Export(recordings[0], Path.Combine(data, "export"), null, CancellationToken.None);
+    System.IO.Compression.ZipFile.ExtractToDirectory(zip, Path.Combine(data, "pc", "sessions"));
+    var unpacked = Recordings.List(Path.Combine(data, "pc"));
+    await Check("the ZIP file unpacks to the same recording", () => unpacked.Count == 1 && unpacked[0] with { Directory = "" } == recordings[0] with { Directory = "" });
+    var video = RumiCar.Protocol.Recording.SessionVideo.Build(unpacked[0].Directory);
+    await Check("the PC's video maker reads it", () => video is { Width: 320, Height: 240, FramesMissingFile: 0, DurationSeconds: > 1.5 });
+    state.AutoRecord = true;
+
     Console.WriteLine("--- the core is killed and started again while driving");
     session.PadDown(0, 1);
     await Check("driving", Forward);
@@ -171,7 +193,7 @@ ui.Run(async () =>
 
     Console.WriteLine("--- a second phone");
     var otherState = new DriveState { Host = "127.0.0.1" };
-    var other = new DriveSession(otherState, new Network(), ui.Post, "0.8.0");
+    var other = new DriveSession(otherState, new Network(), ui.Post, "0.8.0") { DataRoot = data };
     await other.ToggleConnectionAsync();
     await Check("is refused and told why", () => otherState.Phase == LinkPhase.Disconnected && otherState.Log.Any(l => l.Contains("1 台だけ", StringComparison.Ordinal)));
     await Holds("the first one stays connected", () => state.Connected, 1);
@@ -200,6 +222,15 @@ ui.Run(async () =>
     await session.ToggleConnectionAsync();
     await Check("disconnected", () => state.Idle && stale > 0 && !state.DriveSettingsEnabled && state.Mode == "");
     await Holds("and not connected again by itself", () => state.Idle, 3);
+
+    await Check("every connection was recorded, every recording is complete", () => Recordings.List(data) is { Count: >= 4 } all && all.All(r => r.Length is not null && r.Frames > 0), 0);
+    foreach (var r in Recordings.List(data))
+    {
+        if (r.Length is null || r.Frames == 0) Console.WriteLine($"     {r.Name}: {r.Details}");
+        Recordings.Delete(r);
+    }
+    await Check("deleted", () => Recordings.List(data).Count == 0, 0);
+    Directory.Delete(data, recursive: true);
 
     ticking = false;
     await ticker;

@@ -17,11 +17,12 @@
             <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding Connected}" Clicked="OnEStopClearClicked"/>
         </Grid>
 
-        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
             <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" Clicked="OnTabClicked"/>
             <Button Grid.Column="1" Text="状態" AutomationId="tab-status" Clicked="OnTabClicked"/>
-            <Button Grid.Column="2" Text="設定" AutomationId="tab-settings" Clicked="OnTabClicked"/>
-            <Button Grid.Column="3" Text="ログ" AutomationId="tab-log" Clicked="OnTabClicked"/>
+            <Button Grid.Column="2" Text="収録" AutomationId="tab-recordings" Clicked="OnTabClicked"/>
+            <Button Grid.Column="3" Text="設定" AutomationId="tab-settings" Clicked="OnTabClicked"/>
+            <Button Grid.Column="4" Text="ログ" AutomationId="tab-log" Clicked="OnTabClicked"/>
         </Grid>
 
         <!-- 走行: image, modes, pad (laid out by Arrange) -->
@@ -96,6 +97,46 @@
                 </Border>
             </VerticalStackLayout>
         </ScrollView>
+
+        <!-- 収録: a list with the controls above it -->
+        <CollectionView x:Name="RecordingsView" Grid.Row="2" IsVisible="False" AutomationId="recordings">
+            <CollectionView.Header>
+                <VerticalStackLayout Spacing="10" Padding="0,0,0,10">
+                    <Border Style="{StaticResource Card}">
+                        <VerticalStackLayout Spacing="8">
+                            <Button Text="{Binding RecordText}" AutomationId="record" Style="{StaticResource Primary}" IsEnabled="{Binding Connected}" Clicked="OnRecordClicked"/>
+                            <Label Text="{Binding RecordingStatus}" AutomationId="recording-status" Style="{StaticResource Muted.Label}"/>
+                            <Label Text="シナリオ（何の場面か。例：信号機ありケース1）" Style="{StaticResource Muted.Label}"/>
+                            <Entry Text="{Binding Scenario}" AutomationId="scenario" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                            <Label Text="メモ" Style="{StaticResource Muted.Label}"/>
+                            <Entry Text="{Binding Note}"/>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="接続したら自動で収録を開始する" VerticalOptions="Center"/>
+                                <Switch Grid.Column="1" IsToggled="{Binding AutoRecord}"/>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                    <Label Text="このスマホの収録" Style="{StaticResource Section}"/>
+                    <Label Text="「送る」で 1 つの ZIP ファイルにします。PC では RumiCarData の sessions フォルダに展開してください。" Style="{StaticResource Muted.Label}"/>
+                    <Label x:Name="ExportStatus" AutomationId="export-status" Style="{StaticResource Muted.Label}" IsVisible="False"/>
+                </VerticalStackLayout>
+            </CollectionView.Header>
+            <CollectionView.EmptyView>
+                <Label Text="まだ収録はありません" Style="{StaticResource Muted.Label}"/>
+            </CollectionView.EmptyView>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="core:Recording">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Padding="0,4">
+                        <VerticalStackLayout VerticalOptions="Center">
+                            <Label Text="{Binding Title}"/>
+                            <Label Text="{Binding Details}" Style="{StaticResource Muted.Label}"/>
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="送る" AutomationId="send" CommandParameter="{Binding .}" Clicked="OnSendRecordingClicked"/>
+                        <Button Grid.Column="2" Text="削除" AutomationId="delete" CommandParameter="{Binding .}" Clicked="OnDeleteRecordingClicked"/>
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
 
         <!-- 設定 -->
         <ScrollView x:Name="SettingsView" Grid.Row="2" IsVisible="False">

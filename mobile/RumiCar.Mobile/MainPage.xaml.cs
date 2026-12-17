@@ -25,6 +25,7 @@ public partial class MainPage : ContentPage
         session.FrameReady += ShowFrame;
         session.ImageStale += ClearImage;
         session.PadMarkerChanged += ShowMarker;
+        session.RecordingsChanged += ListRecordings;
         session.State.PropertyChanged += OnStateChanged;
         ShowTab(0);
     }
@@ -37,6 +38,7 @@ public partial class MainPage : ContentPage
         _session.FrameReady -= ShowFrame;
         _session.ImageStale -= ClearImage;
         _session.PadMarkerChanged -= ShowMarker;
+        _session.RecordingsChanged -= ListRecordings;
         _session.State.PropertyChanged -= OnStateChanged;
         _camera.Show(null, Array.Empty<OverlayBox>());
     }
@@ -90,7 +92,7 @@ public partial class MainPage : ContentPage
             Place(Camera, 0, 0);
             Place(DriveControls, 1, 0);
         }
-        foreach (View body in new View[] { DriveView, StatusView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
+        foreach (View body in new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
     }
 
     private static void Place(View view, int row, int column)
@@ -103,7 +105,7 @@ public partial class MainPage : ContentPage
 
     private void ShowTab(int index)
     {
-        var bodies = new View[] { DriveView, StatusView, SettingsView, LogView };
+        var bodies = new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView };
         _session.PadUp();   // the pad may go out of sight under the finger
         for (var i = 0; i < bodies.Length; i++)
         {
@@ -113,6 +115,80 @@ public partial class MainPage : ContentPage
             button.BorderColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Line"];
             button.TextColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Text"];
         }
+        ListRecordings();
+    }
+
+    // --- recordings ------------------------------------------------------------------------------------
+
+    private bool _exporting;
+
+    private async void ListRecordings()
+    {
+        if (!RecordingsView.IsVisible) return;   // read when the page is opened
+        var root = _session.DataRoot;
+        try
+        {
+            RecordingsView.ItemsSource = await Task.Run(() => Recordings.List(root));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _session.State.AddLog("収録の一覧を読めません: " + ex.Message);
+        }
+    }
+
+    private void OnRecordClicked(object? sender, EventArgs e) => _session.ToggleRecording();
+
+    /// <summary>「送る」: one ZIP file, handed to the system's share sheet (Files, AirDrop, a cloud folder, mail ...).</summary>
+    private async void OnSendRecordingClicked(object? sender, EventArgs e)
+    {
+        if (_exporting || (sender as Button)?.CommandParameter is not Recording recording) return;
+        _exporting = true;
+        ExportStatus.IsVisible = true;
+        ExportStatus.Text = "ZIP ファイルを作成しています…";
+        try
+        {
+            var folder = Path.Combine(FileSystem.CacheDirectory, "export");
+            var progress = new Progress<int>(p => ExportStatus.Text = $"ZIP ファイルを作成しています… {p}%");
+            var file = await Task.Run(() =>
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);   // the one sent before
+                return Recordings.Export(recording, folder, progress, CancellationToken.None);
+            });
+            ExportStatus.Text = Path.GetFileName(file) + " を作成しました";
+            await Share.Default.RequestAsync(new ShareFileRequest(Path.GetFileName(file), new ShareFile(file, "application/zip"))
+            {
+                PresentationSourceBounds = sender is View v ? new Rect(0, 0, v.Width, v.Height) : Rect.Zero,   // iPad
+            });
+        }
+        catch (Exception ex)
+        {
+            ExportStatus.Text = "作成できません: " + ex.Message;
+            _session.State.AddLog("収録の書き出しに失敗: " + ex.Message);
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
+
+    private async void OnDeleteRecordingClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Button)?.CommandParameter is not Recording recording) return;
+        if (recording.Directory == _session.RecordingDirectory)
+        {
+            await DisplayAlertAsync("収録中です", "収録を停止してから削除してください。", "OK");
+            return;
+        }
+        if (!await DisplayAlertAsync("収録の削除", $"{recording.Title}\n{recording.Details}\n\nこのスマホから削除します。元に戻せません。", "削除", "キャンセル")) return;
+        try
+        {
+            await Task.Run(() => Recordings.Delete(recording));
+        }
+        catch (Exception ex)
+        {
+            _session.State.AddLog("収録の削除に失敗: " + ex.Message);
+        }
+        ListRecordings();
     }
 
     /// <summary>Back (Android): to 「走行」 first; while the car is in use it does not close the application.</summary>

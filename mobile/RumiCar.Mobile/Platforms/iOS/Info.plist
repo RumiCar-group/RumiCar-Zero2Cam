@@ -49,6 +49,10 @@
 	<string>Assets.xcassets/appicon.appiconset</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>RumiCar（車）の Wi-Fi を通して、車の操作と映像の受信に使います。</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>
