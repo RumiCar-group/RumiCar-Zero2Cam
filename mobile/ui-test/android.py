@@ -103,6 +103,20 @@ def touch(action, x, y):
     adb("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
 
 
+def pick_download(name):
+    """The system's file picker: the file in the Download folder."""
+    for _ in range(3):
+        try:
+            _, bounds = find(name, wait=6)
+            tap_at(bounds)
+            return
+        except RuntimeError:
+            picture("13b-picker")
+            tap("Show roots")   # the picker opened another place: its menu, then Downloads
+            tap("Downloads")
+    raise RuntimeError(name + " is not in the file picker")
+
+
 def main():
     adb("wait-for-device")
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
@@ -180,6 +194,38 @@ def main():
     touch("DOWN", cx, y1 + 10)
     check("drives on a new press", lambda: drive() > 0.3)
     touch("UP", cx, y1 + 10)
+
+    # A recording, and the system's share sheet with its ZIP file.
+    tap("tab-recordings")
+    tap("record")
+    time.sleep(3)
+    picture("10-recording")
+    tap("record")
+    check("the recording is in the list", lambda: any("フレーム（画像" in (n.get("text") or "") and "停止" not in n.get("text") for n in nodes()), 5)
+    picture("11-recordings")
+    tap("send")
+    check("the share sheet offers the ZIP file", lambda: any(re.search(r"RumiCar_\d{8}-\d{6}\.zip", n.get("text") or "") and n.get("package") != PACKAGE for n in nodes()), 15)
+    picture("12-share")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check("connected after the share sheet", lambda: find("connection")[0].get("text") == "接続済み", 20)
+
+    # Another pack from the list, then a driving program picked from the phone's files.
+    tap("tab-versions")
+    find("車にある版")
+    picture("13-versions")
+    current = lambda: os.path.basename(os.readlink(os.path.join(work, "state", "current", "pack")))  # noqa: E731
+    tap("使う")
+    check("「使う」: another pack runs", lambda: current() != "stand-cam-0.1.0", 10)
+    sample = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "car", "packs", "py-sample", "drive.py")
+    adb("push", sample, "/sdcard/Download/drive.py")
+    tap("push")
+    pick_download("drive.py")
+    check("a drive.py from the phone's files runs on the car", lambda: current().startswith("drive-2"), 30)
+    time.sleep(2)
+    picture("14-sent")
+    check("connected after the picker", lambda: find("connection")[0].get("text") == "接続済み", 20)
+    tap("tab-drive")
+    time.sleep(1)
 
     # The phone loses the car's Wi-Fi while driving (an emulator has the mobile network besides).
     touch("DOWN", cx, y1 + 10)
