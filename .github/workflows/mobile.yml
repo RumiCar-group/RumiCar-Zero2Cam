@@ -133,7 +133,7 @@ jobs:
   ios-simulator:
     name: iPhone simulator
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
@@ -163,6 +163,7 @@ jobs:
           codesign --force --sign - out/*.app
           codesign --verify --deep --strict --verbose out/*.app
       - name: The application on the simulator against the car stand
+        timeout-minutes: 30
         run: |
           brew install -q nlohmann-json openssl@3 jpeg-turbo pkgconf xcodegen
           export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig" OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
