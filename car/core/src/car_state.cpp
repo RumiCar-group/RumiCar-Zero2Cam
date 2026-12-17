@@ -66,7 +66,10 @@ DriveMode CarState::mode() const {
 bool CarState::set_estop(bool active, const std::string& reason) {
     {
         std::lock_guard<std::mutex> lock(m_);
-        if (estop_ == active) return false;
+        // An e-stop asked for during one that the link caused takes over its reason: the link's is cleared by the
+        // application when the link is back, the user's only by the user.
+        const bool takes_over = active && estop_ && reason == "request" && estop_reason_ != reason;
+        if (estop_ == active && !takes_over) return false;
         estop_ = active;
         estop_reason_ = active ? reason : "";
         manual_steer_ = RUMI_STEER_CENTER;
