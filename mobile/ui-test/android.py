@@ -120,6 +120,16 @@ def pick_download(name):
 def main():
     adb("wait-for-device")
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
+    wifi = "cmd wifi status"
+    for attempt in range(12):   # an emulator's Wi-Fi sometimes does not come up by itself
+        if "connected to" in adb("shell", wifi, check=False):
+            break
+        if attempt in (4, 8):
+            adb("shell", "svc", "wifi", "disable")
+            time.sleep(2)
+        adb("shell", "svc", "wifi", "enable")
+        time.sleep(5)
+    print(adb("shell", wifi, check=False)[:400])
     adb("uninstall", PACKAGE, check=False)
     adb("install", "-r", apk)
     adb("logcat", "-c", check=False)
@@ -146,6 +156,10 @@ def main():
     check("the address is entered", lambda: find("host")[0].get("text") == address, 3)
     tap("tab-drive")
 
+    if "connected to" not in adb("shell", wifi, check=False):
+        print("the emulator has lost its Wi-Fi: " + adb("shell", wifi, check=False)[:400])
+        adb("shell", "svc", "wifi", "enable")
+        time.sleep(15)
     tap("connect")
     check("connected", lambda: find("connection")[0].get("text") == "接続済み", 20)
     time.sleep(2)
