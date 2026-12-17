@@ -39,8 +39,8 @@ for try in 1 2; do
   status=0
   TEST_RUNNER_STAND="$2" TEST_RUNNER_PICTURES="$3" limited 600 xcodebuild test -project "$here/ios/DriveUITest.xcodeproj" -scheme DriveUITest \
     -destination "id=$device" -derivedDataPath "$2-xcode" > "$2-test.log" 2>&1 || status=$?
-  # Again only when Xcode did not come to an end (142 = the limit); a failed check is a failure.
-  [ "$status" = 142 ] || break
+  # Again only when Xcode did not come to an end (142 = the limit) or did not see the simulator yet (70); a failed check is a failure.
+  [ "$status" = 142 ] || [ "$status" = 70 ] || break
   tail -20 "$2-test.log"
 done
 step "result $status"
