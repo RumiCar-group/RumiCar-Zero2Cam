@@ -47,7 +47,13 @@ public sealed class SessionWriter : IDisposable
         System.IO.Directory.CreateDirectory(Path.Combine(Directory, "frames"));
         _meta = new StreamWriter(Path.Combine(Directory, "meta.jsonl"), append: false, new UTF8Encoding(false)) { NewLine = "\n" };
         _sessionJsonPath = Path.Combine(Directory, "session.json");
-        WriteSessionJson(null);
+        try { WriteSessionJson(null); }
+        catch
+        {
+            _meta.Dispose();
+            System.IO.Directory.Delete(Directory, recursive: true);
+            throw;
+        }
     }
 
     public void Write(TelemetryFrame frame)
@@ -61,7 +67,14 @@ public sealed class SessionWriter : IDisposable
         if (frame.Jpeg.Length > 0)
         {
             imageFile = $"{_frameIndex:D6}.jpg";
-            File.WriteAllBytes(Path.Combine(Directory, "frames", imageFile), frame.Jpeg);
+            var path = Path.Combine(Directory, "frames", imageFile);
+            try { File.WriteAllBytes(path, frame.Jpeg); }
+            catch
+            {
+                _frameIndex--;
+                try { File.Delete(path); } catch (IOException) { }   // half an image; its room is enough to close the recording
+                throw;
+            }
             _imageCount++;
         }
         _throttledSeen |= frame.Header.Throttled;
@@ -89,9 +102,8 @@ public sealed class SessionWriter : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _meta.Flush();
-        _meta.Dispose();
-        WriteSessionJson(DateTimeOffset.UtcNow);
+        try { _meta.Dispose(); }
+        finally { WriteSessionJson(DateTimeOffset.UtcNow); }
     }
 
     private void WriteSessionJson(DateTimeOffset? ended)
