@@ -110,6 +110,7 @@ jobs:
           # The iOS workload names the Xcode it needs, the newest one.
           sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
           xcodebuild -version
+          dotnet workload search version || true
           dotnet workload install maui-ios
           dotnet workload list
       - name: Version (builds that are not a release get +g<commit>)

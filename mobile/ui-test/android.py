@@ -43,6 +43,9 @@ def find(name, wait=20):
     until = time.time() + wait
     while True:
         seen = nodes()
+        for n in seen:   # "... isn't responding" about another application, on a slow emulator: "Wait"
+            if n.get("resource-id") == "android:id/aerr_wait" and "RumiCar" not in str([m.get("text") for m in seen]):
+                tap_at(tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
         for n in seen:
             if name in (n.get("resource-id", "").split("/")[-1], n.get("content-desc"), n.get("text")):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
