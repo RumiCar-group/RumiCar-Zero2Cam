@@ -24,7 +24,7 @@ jobs:
         shell: wsl-bash {0}
         run: |
           set -e
-          cp -r "$(wslpath "$GITHUB_WORKSPACE" 2>/dev/null || pwd)" /root/repo
+          cp -r "$GITHUB_WORKSPACE" /root/repo
           cd /root/repo && sh mobile/car-stand/run.sh --build-only /root/stand && ls /root/stand
         env:
           WSLENV: GITHUB_WORKSPACE/p
