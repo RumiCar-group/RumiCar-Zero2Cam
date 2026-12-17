@@ -46,11 +46,6 @@ def find(name, wait=20):
         for n in seen:   # "... isn't responding" about another application, on a slow emulator: "Wait"
             if n.get("resource-id") == "android:id/aerr_wait" and "RumiCar" not in str([m.get("text") for m in seen]):
                 tap_at(tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
-        if any((n.get("text") or "").startswith("Searching for device") for n in seen):
-            # The system's dialog for the car's access point, which the emulator does not have: "Cancel", as a user would.
-            adb("shell", "input", "keyevent", "KEYCODE_BACK")
-            time.sleep(1)
-            continue
         for n in seen:
             if name in (n.get("resource-id", "").split("/")[-1], n.get("content-desc"), n.get("text")):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
@@ -60,6 +55,11 @@ def find(name, wait=20):
             raise RuntimeError(f"'{name}' is not on the screen: " + ", ".join(
                 f"{n.get('resource-id')}|{n.get('content-desc')}|{n.get('text')}" for n in seen if n.get("resource-id") or n.get("text")))
         time.sleep(0.5)
+
+
+def shown(name):
+    """An element's text now, None while something covers the page (the system's dialog for the car's Wi-Fi: it has to go by itself)."""
+    return next((n.get("text") for n in nodes() if n.get("resource-id", "").split("/")[-1] == name), None)
 
 
 def tap(name):
@@ -246,7 +246,7 @@ def main():
         check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 4)
         picture("06-wifi-lost")
         adb("shell", "svc", "wifi", "enable")
-        check("Wi-Fi back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 80)
+        check("Wi-Fi back: connected again", lambda: shown("connection") == "接続済み", 150)
         check("over the Wi-Fi", over_wifi, 0)
         time.sleep(1)
 
