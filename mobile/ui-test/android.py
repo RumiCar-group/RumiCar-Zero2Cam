@@ -127,6 +127,9 @@ def wifi_ready():
             time.sleep(3)
         adb("shell", "svc", "wifi", "enable")
         time.sleep(3)
+        if attempt % 5 == 3:   # as a user who picks it in the settings
+            adb("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open", check=False)
+            time.sleep(3)
     raise RuntimeError("the emulator has no Wi-Fi: " + adb("shell", "cmd wifi status", check=False)[:400])
 
 

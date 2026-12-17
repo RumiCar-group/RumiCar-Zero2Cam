@@ -59,6 +59,8 @@ public partial class App : Application
         ShowOverlay = Preferences.Default.Get(nameof(DriveState.ShowOverlay), true),
         AutoRecord = Preferences.Default.Get(nameof(DriveState.AutoRecord), false),
         Scenario = Preferences.Default.Get(nameof(DriveState.Scenario), ""),
+        // Not a setting, but it has to outlive the application: the system may end it in the background.
+        EStopRequested = Preferences.Default.Get(nameof(DriveState.EStopRequested), false),
     };
 
     private static void SaveState(DriveState state, string? name)
@@ -72,6 +74,7 @@ public partial class App : Application
             case nameof(DriveState.AutoRecord): Preferences.Default.Set(name, state.AutoRecord); break;
             case nameof(DriveState.Scenario): Preferences.Default.Set(name, state.Scenario); break;
             case nameof(DriveState.ShowOverlay): Preferences.Default.Set(name, state.ShowOverlay); break;
+            case nameof(DriveState.EStopRequested): Preferences.Default.Set(name, state.EStopRequested); break;
         }
     }
 }

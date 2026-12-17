@@ -64,9 +64,6 @@ public sealed class DriveSession
     private int _manualWaiting;                     // manual commands without an answer yet
     private bool _autoClearing;
 
-    // 「非常停止」 was pressed and 「解除」 not since.  The car keeps the reason of the e-stop it is already in, so an
-    // e-stop by the user during one that the link caused is known only here: nothing is cleared by itself while this is set.
-    private bool _estopWanted;
     private string _estopReason = "";
 
     // Read by the stall watch on its own thread.
@@ -96,6 +93,10 @@ public sealed class DriveSession
     private TelemetryFrame? _latestImage;           // the newest with an image: not every frame has one
     private bool _renderQueued;
     private int _framesReceived, _imagesReceived;
+
+    // An image that stays although no other follows (the camera has stopped, the link is interrupted) would look like what the car sees now.
+    private static readonly TimeSpan ImageIsOld = TimeSpan.FromSeconds(1);
+    private TimeSpan? _shownAt;                     // null = no image is shown
 
     /// <param name="post">Runs an action on the UI thread, later and in order.</param>
     /// <param name="appVersion">This application's version, X.Y.Z or X.Y.Z+g&lt;commit&gt;.</param>
@@ -129,7 +130,7 @@ public sealed class DriveSession
     /// <summary>An image to show: its frame, and the boxes to draw over it (UI thread).</summary>
     public event Action<TelemetryFrame, IReadOnlyList<OverlayBox>>? FrameReady;
 
-    /// <summary>The connection ended: the last image is old (UI thread).</summary>
+    /// <summary>The connection ended, or no other image has followed: the last one is old (UI thread).</summary>
     public event Action? ImageStale;
 
     /// <summary>The marker on the pad, −1..+1 each (x to the right, y up); null while the pad does not drive (UI thread).</summary>
@@ -194,6 +195,7 @@ public sealed class DriveSession
         State.Phase = LinkPhase.Disconnected;
         State.ConnectionState = "切断";
         _monitor.Reset();   // a loss without a reconnection keeps the note made at the loss
+        _keepRecording = false;
         if (!_suspended) _network.Release();
     }
 
@@ -272,7 +274,7 @@ public sealed class DriveSession
         _lastStatus = null;
         State.Phase = LinkPhase.Connected;
         State.ConnectionState = "接続済み";
-        if (State.AutoRecord) StartRecording();
+        if (State.AutoRecord || _keepRecording) StartRecording();
         await AfterConnectAsync(car, reconnecting);
         return (true, TimeSpan.Zero);
     }
@@ -283,7 +285,7 @@ public sealed class DriveSession
         try
         {
             // Before anything else: an emergency stop pressed while the car could not be reached.
-            if (_estopWanted) await SendEStopAsync();
+            if (State.EStopRequested) await SendEStopAsync();
             var name = CarConnection.GetString(car.HelloResult, "car") ?? "?";
             var core = CarConnection.GetString(car.HelloResult, "core_version") ?? "?";
             State.Car = $"{name}（本体 {core}）";
@@ -510,7 +512,7 @@ public sealed class DriveSession
         _toldAt = _clock.Elapsed;
         _estopReason = active ? reason : "";
         State.EStopActive = active;
-        State.EStop = active ? "作動中（" + Words.EStopReason(_estopWanted ? "request" : reason) + "）" : "なし";
+        State.EStop = active ? "作動中（" + Words.EStopReason(State.EStopRequested ? "request" : reason) + "）" : "なし";
     }
 
     private void ApplyStatus(JsonElement data)
@@ -628,16 +630,21 @@ public sealed class DriveSession
         if (image is null || !State.ShowImage) return;
         // The boxes are those of the image shown, not of a later frame without one.
         var of = image.Header;
+        _shownAt = _clock.Elapsed;
         FrameReady?.Invoke(image, State.ShowOverlay ? _overlay.Boxes(AuxFormat1.Decode(of), of.ImageWidth, of.ImageHeight) : Array.Empty<OverlayBox>());
     }
 
     // --- recording (docs 6.3) -----------------------------------------------------------------------
+
+    // 「収録開始」 was pressed: after an interruption another recording begins with the connection, until 「収録停止」 or 「切断」.
+    private bool _keepRecording;
 
     /// <summary>「収録開始」 / 「収録停止」.</summary>
     public void ToggleRecording()
     {
         if (State.Recording) StopRecording();
         else if (_car is not null) StartRecording();
+        _keepRecording = State.Recording;
     }
 
     private SessionInfo SessionDescription() => SessionInfo.FromStatus(_lastStatus, State.Scenario, State.Note,
@@ -683,6 +690,7 @@ public sealed class DriveSession
             {
                 if (!State.Recording) return;
                 State.AddLog("収録エラー、収録を停止します: " + ex.Message);
+                _keepRecording = false;
                 StopRecording();
             });
         }
@@ -740,7 +748,6 @@ public sealed class DriveSession
     /// </summary>
     public async Task EStopAsync()
     {
-        _estopWanted = true;
         State.EStopRequested = true;
         _manual.Stop();
         ManualTick();
@@ -756,7 +763,6 @@ public sealed class DriveSession
     /// <summary>「解除」.</summary>
     public async Task EStopClearAsync()
     {
-        _estopWanted = false;
         State.EStopRequested = false;
         _manual.Stop();
         _manualSent = null;   // the car dropped the manual command with the e-stop
@@ -772,7 +778,7 @@ public sealed class DriveSession
     {
         if (reason != "heartbeat" && reason != "disconnected") return;
         var car = _car;
-        if (car is null || _autoClearing || _estopWanted) return;
+        if (car is null || _autoClearing || State.EStopRequested) return;
         _autoClearing = true;
         try
         {
@@ -855,6 +861,11 @@ public sealed class DriveSession
     {
         Volatile.Write(ref _lastTick, Stopwatch.GetTimestamp());
         ManualTick();
+        if (_shownAt is TimeSpan shown && _clock.Elapsed - shown > ImageIsOld)
+        {
+            _shownAt = null;
+            ImageStale?.Invoke();
+        }
         if (_settingsDue is TimeSpan due && _clock.Elapsed >= due)
         {
             _settingsDue = null;
