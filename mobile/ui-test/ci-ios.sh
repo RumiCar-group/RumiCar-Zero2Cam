@@ -16,24 +16,40 @@ import json, sys
 all = [d for r, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in r for d in ds if d["name"].startswith("iPhone 1")]
 all.sort(key=lambda d: ("Pro" in d["name"], "Max" in d["name"]))
 print(all[0]["udid"])')"
-xcrun simctl boot "$device" || true
-xcrun simctl bootstatus "$device" -b > /dev/null
+# Each step with a limit in seconds: a simulator on a busy runner sometimes does not answer at all.
+limited() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
+step() { echo "--- $(date -u +%T) $*"; }
+for try in 1 2 3; do
+  step "boot, try $try"
+  limited 60 xcrun simctl boot "$device" || true
+  limited 300 xcrun simctl bootstatus "$device" -b > /dev/null && limited 120 xcrun simctl install "$device" "$1" && break
+  [ "$try" = 3 ] && { echo "the simulator does not start"; exit 1; }
+  limited 60 xcrun simctl shutdown "$device" || true
+  limited 60 xcrun simctl erase "$device" || true
+done
 xcrun simctl list devices | grep "$device"
-xcrun simctl install "$device" "$1"
 # Once by itself: what the application writes when it starts, and a picture.
-timeout_launch() { xcrun simctl launch --console-pty --terminate-running-process "$device" com.rumicar.drivemanager > "$2-launch.log" 2>&1 & launch=$!; sleep 40; xcrun simctl io "$device" screenshot "$3/00-launch.png" || true; kill "$launch" 2>/dev/null || true; }
-timeout_launch "$@"
-echo "--- launch"; tail -40 "$2-launch.log"
+limited 40 xcrun simctl launch --console-pty --terminate-running-process "$device" com.rumicar.drivemanager > "$2-launch.log" 2>&1 < /dev/null &
+sleep 35
+limited 30 xcrun simctl io "$device" screenshot "$3/00-launch.png" || true
+step "launch"; tail -40 "$2-launch.log"
 (cd "$here/ios" && xcodegen -q)
-status=0
-TEST_RUNNER_STAND="$2" TEST_RUNNER_PICTURES="$3" xcodebuild test -project "$here/ios/DriveUITest.xcodeproj" -scheme DriveUITest \
-  -destination "id=$device" -derivedDataPath "$2-xcode" > "$2-test.log" 2>&1 || status=1
+for try in 1 2; do
+  step "test, try $try"
+  status=0
+  TEST_RUNNER_STAND="$2" TEST_RUNNER_PICTURES="$3" limited 600 xcodebuild test -project "$here/ios/DriveUITest.xcodeproj" -scheme DriveUITest \
+    -destination "id=$device" -derivedDataPath "$2-xcode" > "$2-test.log" 2>&1 || status=$?
+  # Again only when Xcode did not come to an end (142 = the limit); a failed check is a failure.
+  [ "$status" = 142 ] || break
+  tail -20 "$2-test.log"
+done
+step "result $status"
 grep -E "^(OK|FAIL|all checks)|error:|Test Case|Failing" "$2-test.log" || true
 if [ "$status" != 0 ]; then
   tail -60 "$2-test.log"
   echo "--- crash reports"
   find ~/Library/Logs/DiagnosticReports -iname '*rumicar*' -exec head -c 9000 {} \; 2>/dev/null || true
-  xcrun simctl spawn "$device" log show --last 5m --predicate 'process CONTAINS "RumiCar"' --style compact 2>/dev/null | grep -iE "exception|fatal|error" | tail -40 || true
+  limited 120 xcrun simctl spawn "$device" log show --last 5m --predicate 'process CONTAINS "RumiCar"' --style compact 2>/dev/null | grep -iE "exception|fatal|error" | tail -40 || true
   echo "--- car"
   tail -40 "$2.log"
 fi
