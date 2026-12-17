@@ -69,12 +69,12 @@ final class DriveUITest: XCTestCase {
         return samples
     }
 
-    /// The motors had such a duty for five readings in a row (one reading may fall between the two files' writes).
-    private func held(_ samples: [Double], _ condition: (Double) -> Bool) -> Bool {
+    /// The motors had such a duty for so many readings in a row (one reading may fall between the two files' writes).
+    private func held(_ samples: [Double], _ readings: Int = 5, _ condition: (Double) -> Bool) -> Bool {
         var run = 0
         for v in samples {
             run = condition(v) ? run + 1 : 0
-            if run == 5 { return true }
+            if run == readings { return true }
         }
         return false
     }
@@ -85,7 +85,7 @@ final class DriveUITest: XCTestCase {
         for press in 1...3 {
             let samples = pressPad(x, y)
             if held(samples, wrong) { break }
-            if held(samples, expected) {
+            if held(samples, 50, expected) {   // for a good half second at least: not the start kick (20 ms at up to the limit)
                 print("OK   \(what)" + (press > 1 ? " (press \(press))" : ""))
                 return
             }
@@ -134,9 +134,11 @@ final class DriveUITest: XCTestCase {
         element("mode-manual").tap()
         sleep(1)
 
-        drives("finger at the top of the pad: forward at 153/255", 0.5, 0.02) { abs($0 - 0.6) < 0.02 }
+        // 2 % from the edge: y = 0.96, less the stop zone of 0.12 -> 0.84 / 0.88 of the limit of 153 = 146.
+        let duty = 146.0 / 255
+        drives("finger near the top of the pad: forward at 146/255", 0.5, 0.02) { abs($0 - duty) < 0.01 }
         waitFor("finger off: the car stops", 3) { drive() == 0 }
-        drives("finger down left: reverse", 0.1, 0.98, not: { $0 > 0.05 }) { abs($0 + 0.6) < 0.02 }
+        drives("finger down left: reverse", 0.1, 0.98, not: { $0 > 0.05 }) { abs($0 + duty) < 0.01 }
         waitFor("finger off: the car stops", 3) { drive() == 0 }
         picture("04-manual")
 
