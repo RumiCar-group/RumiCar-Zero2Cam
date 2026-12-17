@@ -86,6 +86,10 @@ ui.Run(async () =>
     await Check("status shown", () => state.PackInfo.StartsWith("stand-cam 0.1.0", StringComparison.Ordinal) && state.Tof.EndsWith("-3 範囲外", StringComparison.Ordinal) && state.EStop == "なし");
     await Check("detector boxes: red on its cell, green on its cell", () =>
         boxes.Any(b => b is { Color: OverlayColor.Red, Width: < 100 }) && boxes.Any(b => b is { Color: OverlayColor.Green, Width: < 100 }));
+    var without = 0;
+    session.FrameReady += (_, b) => { if (b.Count == 0) without++; };
+    await Task.Delay(1500);
+    await Check("every image comes with its boxes", () => without == 0, 0);
     await Check("record_only: the motors stand", () => car.Stopped);
 
     Console.WriteLine("--- manual driving");
