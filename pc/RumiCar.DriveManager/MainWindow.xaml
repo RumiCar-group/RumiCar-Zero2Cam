@@ -70,7 +70,7 @@
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal">
                 <Button Content="非常停止" Style="{StaticResource Button.Danger}" MinWidth="100" Click="OnEStopClick" IsEnabled="{Binding InUse}"/>
-                <Button Content="非常停止解除" MinWidth="110" Margin="8,0,0,0" Click="OnEStopClearClick" IsEnabled="{Binding Connected}"/>
+                <Button Content="非常停止解除" MinWidth="110" Margin="8,0,0,0" Click="OnEStopClearClick" IsEnabled="{Binding CanClearEStop}"/>
             </StackPanel>
         </Grid>
 

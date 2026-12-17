@@ -108,6 +108,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _connectionState = "切断";
     private bool _connected;
     private bool _inUse;
+    private bool _estopWanted;
     private bool _recording;
     private string _mode = "-";
     private string _logicState = "-";
@@ -155,10 +156,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string CarName { get => _carName; set => Set(ref _carName, value); }
     public string DataRoot { get => _dataRoot; set => Set(ref _dataRoot, value); }
     public string ConnectionState { get => _connectionState; set => Set(ref _connectionState, value); }
-    public bool Connected { get => _connected; set { if (Set(ref _connected, value)) OnPropertyChanged(nameof(NotConnected)); } }
+    public bool Connected
+    {
+        get => _connected;
+        set
+        {
+            if (!Set(ref _connected, value)) return;
+            OnPropertyChanged(nameof(NotConnected));
+            OnPropertyChanged(nameof(CanClearEStop));
+        }
+    }
     public bool NotConnected => !_connected;
     /// <summary>Connected, connecting or reconnecting: 「非常停止」 can be pressed (without a connection it is sent with the next one).</summary>
     public bool InUse { get => _inUse; set => Set(ref _inUse, value); }
+    /// <summary>
+    /// 「非常停止」 was pressed and 「非常停止解除」 not since.  The car keeps the reason of the e-stop it is already in, so an
+    /// e-stop by the user during one that the link caused is known only here: nothing is cleared by itself while this is set.
+    /// </summary>
+    public bool EStopWanted { get => _estopWanted; set { if (Set(ref _estopWanted, value)) OnPropertyChanged(nameof(CanClearEStop)); } }
+    /// <summary>Without a connection an e-stop that waits to be sent can be taken back.</summary>
+    public bool CanClearEStop => _connected || _estopWanted;
     public bool Recording { get => _recording; set => Set(ref _recording, value); }
     public string Mode { get => _mode; set => Set(ref _mode, value); }
     public string LogicState { get => _logicState; set => Set(ref _logicState, value); }
