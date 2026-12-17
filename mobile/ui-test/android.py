@@ -107,7 +107,7 @@ def check(what, condition, wait=5.0):
 def steady(want, readings=25):
     """The motors have this duty and keep it for half a second: not the start kick (20 ms at up to the limit)."""
     for _ in range(readings):
-        if abs(drive() - want) > 0.01:
+        if abs(drive() - want) > 0.02:   # the page may move by some pixels
             return False
         time.sleep(0.02)
     return True
@@ -207,14 +207,14 @@ def main():
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
 
     touch("DOWN", cx, cy)
-    touch("MOVE", cx, y1 + 10)
+    touch("MOVE", cx, y1 + 60)
     # As the pad counts it: the share of the limit (153) beyond the stop zone of 0.12.
-    duty = round(153 * (1 - 20 / (y2 - y1) - 0.12) / 0.88) / 255
+    duty = round(153 * (1 - 120 / (y2 - y1) - 0.12) / 0.88) / 255
     check(f"finger near the top of the pad: forward at {duty * 255:.0f}/255", lambda: steady(duty), 10)
     picture("04-forward")
-    touch("MOVE", x1 + 30, y2 - 10)
+    touch("MOVE", x1 + 30, y2 - 60)
     check(f"finger down left: reverse at {duty * 255:.0f}/255", lambda: steady(-duty), 10)
-    touch("UP", x1 + 30, y2 - 10)
+    touch("UP", x1 + 30, y2 - 60)
     check("finger off: the car stops", lambda: drive() == 0, 1)
 
     touch("DOWN", cx, y1 + 10)
@@ -256,8 +256,8 @@ def main():
         touch("UP", cx, y1 + 10)
         check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 4)
         picture("06-wifi-lost")
-        adb("shell", "svc", "wifi", "enable")
-        check("Wi-Fi back: connected again", lambda: shown("connection") == "接続済み", 150)
+        wifi_ready()
+        check("Wi-Fi back: connected again, without a dialog in the way", lambda: shown("connection") == "接続済み", 30)
         check("over the Wi-Fi", over_wifi, 0)
         time.sleep(1)
 
