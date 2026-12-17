@@ -107,6 +107,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "RumiCarData");
     private string _connectionState = "切断";
     private bool _connected;
+    private bool _inUse;
     private bool _recording;
     private string _mode = "-";
     private string _logicState = "-";
@@ -156,6 +157,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string ConnectionState { get => _connectionState; set => Set(ref _connectionState, value); }
     public bool Connected { get => _connected; set { if (Set(ref _connected, value)) OnPropertyChanged(nameof(NotConnected)); } }
     public bool NotConnected => !_connected;
+    /// <summary>Connected, connecting or reconnecting: 「非常停止」 can be pressed (without a connection it is sent with the next one).</summary>
+    public bool InUse { get => _inUse; set => Set(ref _inUse, value); }
     public bool Recording { get => _recording; set => Set(ref _recording, value); }
     public string Mode { get => _mode; set => Set(ref _mode, value); }
     public string LogicState { get => _logicState; set => Set(ref _logicState, value); }
