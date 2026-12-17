@@ -73,6 +73,8 @@ internal sealed class CarNetwork : ICarNetwork
         return new NetworkJoin(false, $"スマホが車の Wi-Fi（{ssid}）に接続したことを確認できません");
     }
 
+    public void Doubt() { }   // every JoinAsync asks the system anew
+
     /// <summary>The phone returns to its usual Wi-Fi when the car's was joined from here.</summary>
     public void Release()
     {

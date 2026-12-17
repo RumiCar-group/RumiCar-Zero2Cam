@@ -28,6 +28,13 @@ public interface ICarNetwork
     /// <param name="mayAsk">False: use the car's network only if the phone is already on it.</param>
     Task<NetworkJoin> JoinAsync(string ssid, string host, bool mayAsk, CancellationToken ct);
 
+    /// <summary>
+    /// The system says that the car cannot be reached over the network found by the
+    /// last <see cref="JoinAsync"/>: the next one looks again.  A network that the
+    /// application asked for itself is kept.
+    /// </summary>
+    void Doubt();
+
     /// <summary>The car is no longer used: the phone goes back to its usual network.</summary>
     void Release();
 }

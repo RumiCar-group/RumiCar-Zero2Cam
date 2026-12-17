@@ -103,19 +103,32 @@ def touch(action, x, y):
     adb("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
 
 
+def wifi_ready():
+    """An emulator's Wi-Fi sometimes does not come up, or loses its address: switched off and on until this computer answers over it."""
+    for attempt in range(20):
+        if " 0% packet loss" in adb("shell", "ping", "-c", "2", "-W", "2", "-I", "wlan0", "10.0.2.2", check=False):
+            return
+        if attempt % 5 == 4:
+            adb("shell", "svc", "wifi", "disable")
+            time.sleep(3)
+        adb("shell", "svc", "wifi", "enable")
+        time.sleep(3)
+    raise RuntimeError("the emulator has no Wi-Fi: " + adb("shell", "cmd wifi status", check=False)[:400])
+
+
+def wifi_lost():
+    adb("shell", "svc", "wifi", "disable")
+    for _ in range(50):
+        if "10.0.2." not in adb("shell", "ip", "-4", "addr", "show", "wlan0", check=False):
+            return
+        time.sleep(0.2)
+    raise RuntimeError("the emulator's Wi-Fi cannot be switched off")
+
+
 def main():
     adb("wait-for-device")
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
-    wifi = "cmd wifi status"
-    for attempt in range(12):   # an emulator's Wi-Fi sometimes does not come up by itself
-        if "connected to" in adb("shell", wifi, check=False):
-            break
-        if attempt in (4, 8):
-            adb("shell", "svc", "wifi", "disable")
-            time.sleep(2)
-        adb("shell", "svc", "wifi", "enable")
-        time.sleep(5)
-    print(adb("shell", wifi, check=False)[:400])
+    wifi_ready()
     adb("uninstall", PACKAGE, check=False)
     adb("install", "-r", apk)
     adb("logcat", "-c", check=False)
@@ -142,10 +155,7 @@ def main():
     check("the address is entered", lambda: find("host")[0].get("text") == address, 3)
     tap("tab-drive")
 
-    if "connected to" not in adb("shell", wifi, check=False):
-        print("the emulator has lost its Wi-Fi: " + adb("shell", wifi, check=False)[:400])
-        adb("shell", "svc", "wifi", "enable")
-        time.sleep(15)
+    wifi_ready()
     tap("connect")
     check("connected", lambda: find("connection")[0].get("text") == "接続済み", 20)
     time.sleep(2)
@@ -199,7 +209,7 @@ def main():
     for _ in range(3):
         touch("DOWN", cx, y1 + 10)
         check("driving", lambda: drive() > 0.3)
-        adb("shell", "svc", "wifi", "disable")
+        wifi_lost()
         check("Wi-Fi lost: the car stops", lambda: drive() == 0, 3)
         touch("UP", cx, y1 + 10)
         check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 4)
