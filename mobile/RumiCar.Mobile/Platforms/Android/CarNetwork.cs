@@ -21,6 +21,9 @@ internal sealed class CarNetwork : ICarNetwork
     /// <summary>The user may need a while for the system's dialog; after that the system itself gives up.</summary>
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(40);
 
+    /// <summary>The networks there are come at once; a little longer for one that is just being joined.</summary>
+    private static readonly TimeSpan LookTimeout = TimeSpan.FromMilliseconds(1500);
+
     private readonly ConnectivityManager _manager =
         (ConnectivityManager)Android.App.Application.Context.GetSystemService(Context.ConnectivityService)!;
     private readonly object _lock = new();
@@ -35,29 +38,29 @@ internal sealed class CarNetwork : ICarNetwork
     {
         lock (_lock)
         {
-            if (_bound is not null && ssid == _ssid) return new NetworkJoin(true, "");
+            // A network that is gone has no capabilities any more, whether its loss has been reported or not.
+            if (_bound is not null && ssid == _ssid && _manager.GetNetworkCapabilities(_bound) is not null) return new NetworkJoin(true, "");
         }
         Drop();
         _ssid = ssid;
-        if (FindJoined(host) is Network joined)
+        if (IPAddress.TryParse(host, out var address))
         {
-            // Followed from now on: its loss ends the connection.
-            var wifi = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!;
-            var watch = new Callback(this);
-            lock (_lock)
-            {
-                _callback = watch;
-                Bind(joined);
-            }
-            _manager.RegisterNetworkCallback(wifi, watch);
-            return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+            // A Wi-Fi that the phone is already on and that has the car's address in its own subnet.  The callback
+            // tells the networks there are now, and goes on to tell the loss of the one that is used.
+            var watch = new Callback(this, Java.Net.InetAddress.GetByAddress(address.GetAddressBytes()));
+            lock (_lock) _callback = watch;
+            _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!, watch);
+            await Task.WhenAny(watch.Result.Task, Task.Delay(LookTimeout, ct));
+            if (watch.Result.Task.IsCompleted) return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+            Drop();
+            ct.ThrowIfCancellationRequested();
         }
         if (!mayAsk) return new NetworkJoin(false, "");
         if (ssid.Length == 0) return new NetworkJoin(false, "車の Wi-Fi の名前（SSID）が設定されていません");
 
         var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
         var request = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.SetNetworkSpecifier(specifier)!.Build()!;
-        var callback = new Callback(this);
+        var callback = new Callback(this, null);
         lock (_lock) _callback = callback;
         _manager.RequestNetwork(request, callback, (int)JoinTimeout.TotalMilliseconds);
         try
@@ -88,35 +91,36 @@ internal sealed class CarNetwork : ICarNetwork
         if (callback is not null) _manager.UnregisterNetworkCallback(callback);
     }
 
-    /// <summary>A Wi-Fi the phone is on that has the car's address in its own subnet.</summary>
-    private Network? FindJoined(string host)
-    {
-        if (!IPAddress.TryParse(host, out var address)) return null;
-        using var target = Java.Net.InetAddress.GetByAddress(address.GetAddressBytes());
-#pragma warning disable CA1422   // getAllNetworks: the callback that replaces it answers only after a while
-        foreach (var network in _manager.GetAllNetworks())
-#pragma warning restore CA1422
-        {
-            if (_manager.GetNetworkCapabilities(network)?.HasTransport(TransportType.Wifi) != true) continue;
-            foreach (var route in _manager.GetLinkProperties(network)?.Routes ?? [])
-                if (!route.IsDefaultRoute && route.Matches(target)) return network;
-        }
-        return null;
-    }
-
     private void Bind(Network network)
     {
         _bound = network;
         _manager.BindProcessToNetwork(network);
     }
 
-    private sealed class Callback(CarNetwork owner) : ConnectivityManager.NetworkCallback
+    /// <param name="car">The car's address, when any Wi-Fi is watched: only the one with a route to it is taken.  Null for the network asked for by name.</param>
+    private sealed class Callback(CarNetwork owner, Java.Net.InetAddress? car) : ConnectivityManager.NetworkCallback
     {
         /// <summary>The answer to a request: joined, or not.</summary>
         public TaskCompletionSource<bool> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _lost;
 
         public override void OnAvailable(Network network)
+        {
+            if (car is null) Take(network);
+        }
+
+        public override void OnLinkPropertiesChanged(Network network, LinkProperties linkProperties)
+        {
+            if (car is null) return;
+            foreach (var route in linkProperties.Routes)
+            {
+                if (route.IsDefaultRoute || !route.Matches(car)) continue;
+                Take(network);
+                return;
+            }
+        }
+
+        private void Take(Network network)
         {
             lock (owner._lock)
             {
