@@ -10,7 +10,7 @@ public partial class MainPage : ContentPage
     private readonly DriveSession _session;
     private readonly CameraDrawable _camera = new() { Note = "未接続" };
     private readonly PadDrawable _pad = new();
-    private bool? _landscape;
+    private (bool Landscape, bool Narrow)? _arranged;
     private bool _detached;
 
     public MainPage(DriveSession session)
@@ -51,18 +51,22 @@ public partial class MainPage : ContentPage
 
     // --- layout: upright the pad is under the image, sideways beside it ------------------------
 
+    /// <summary>Sideways on a small phone there is no room for the connection's state beside the buttons: it goes under them.</summary>
+    private const double NarrowWidth = 760;
+
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
         var landscape = width > height;
-        if (landscape == _landscape) return;
-        _landscape = landscape;
+        var narrow = landscape && width < NarrowWidth;
+        if (_arranged == (landscape, narrow)) return;
+        _arranged = (landscape, narrow);
         _session.PadUp();   // the pad goes elsewhere under the finger
-        Arrange(landscape);
+        Arrange(landscape, narrow);
     }
 
-    private void Arrange(bool landscape)
+    private void Arrange(bool landscape, bool narrow)
     {
         if (landscape)
         {
@@ -71,9 +75,13 @@ public partial class MainPage : ContentPage
             Root.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)];
             Grid.SetRow(Tabs, 0);
             Grid.SetColumn(Header, 1);
-            Header.RowDefinitions = [new(GridLength.Auto)];
-            Header.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(124)), new(GridLength.Auto)];
-            Place(ConnectionLabel, 0, 0);
+            Header.RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto)];
+            Header.RowSpacing = narrow ? 4 : 0;
+            Header.ColumnDefinitions = narrow
+                ? [new(new GridLength(0)), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)]
+                : [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(128)), new(GridLength.Auto)];
+            Place(ConnectionLabel, narrow ? 1 : 0, 0);
+            Grid.SetColumnSpan(ConnectionLabel, narrow ? 4 : 1);
             Place(ConnectButton, 0, 1);
             Place(EStopButton, 0, 2);
             Place(EStopClearButton, 0, 3);
@@ -89,8 +97,10 @@ public partial class MainPage : ContentPage
             Grid.SetRow(Tabs, 1);
             Grid.SetColumn(Header, 0);
             Header.RowDefinitions = [new(GridLength.Auto), new(new GridLength(52))];
+            Header.RowSpacing = 8;
             Header.ColumnDefinitions = [new(new GridLength(2, GridUnitType.Star)), new(GridLength.Star)];
             Place(ConnectionLabel, 0, 0);
+            Grid.SetColumnSpan(ConnectionLabel, 1);
             Place(ConnectButton, 0, 1);
             Place(EStopButton, 1, 0);
             Place(EStopClearButton, 1, 1);
