@@ -33,7 +33,10 @@ internal sealed class Car(string work, string repository) : IDisposable
 
     public void Start()
     {
-        var info = new ProcessStartInfo(Path.Combine(work, "core", "rumicar-core-stand"), Path.Combine(work, "core.json"))
+        // Only on 127.0.0.1: the relay has the other address.
+        var config = Path.Combine(work, "core-test.json");
+        File.WriteAllText(config, File.ReadAllText(Path.Combine(work, "core.json")).Replace("\"0.0.0.0\"", "\"127.0.0.1\""));
+        var info = new ProcessStartInfo(Path.Combine(work, "core", "rumicar-core-stand"), config)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -91,10 +94,12 @@ internal sealed class Network : ICarNetwork
     public event Action<PcWifiEvent>? Changed;
     public int Joins, Releases;
     public string LastSsid = "";
+    public string? Problem;
 
     public Task<NetworkJoin> JoinAsync(string ssid, string host, bool mayAsk, CancellationToken ct)
     {
         Joins++;
+        if (Problem is not null) throw new InvalidOperationException(Problem);
         LastSsid = ssid;
         return Task.FromResult(new NetworkJoin(true, ""));
     }

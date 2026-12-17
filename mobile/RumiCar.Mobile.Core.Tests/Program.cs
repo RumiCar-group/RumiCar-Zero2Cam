@@ -146,8 +146,9 @@ ui.Run(async () =>
     session.ToggleRecording();
     await Check("recording", () => state.Recording && Directory.Exists(session.RecordingDirectory));
     await Task.Delay(2000);
+    await Check("listed as in progress", () => Recordings.List(data, session.RecordingDirectory) is [{ InProgress: true }]);
     session.ToggleRecording();
-    await Check("stopped", () => !state.Recording && listChanges == 1);
+    await Check("stopped", () => !state.Recording && listChanges == 2);
     var recordings = Recordings.List(data);
     await Check("in the list with its scenario and length", () => recordings is [{ Scenario: "壁のみ/試験", Frames: >= 35, Images: >= 30, Length.TotalSeconds: > 1.5 }]);
     var description = File.ReadAllText(Path.Combine(recordings[0].Directory, "session.json"));
@@ -246,6 +247,71 @@ ui.Run(async () =>
     await Check("said so", () => Logged("車は自動モードの走行を続けます"));
     await session.ResumeAsync();
     await Check("connected again, still auto", () => state.Connected && state.IsAuto, 5);
+
+    Console.WriteLine("--- over a bad link");
+    await session.SetModeAsync(DriveMode.Manual);
+    await session.ToggleConnectionAsync();
+    var relay = new Relay();
+    state.Host = Relay.Host;
+    await session.ToggleConnectionAsync();
+    await Check("connected at once after 「切断」", () => state.Connected && state.IsManual && !state.EStopActive, 5);
+
+    // 「非常停止」 pressed while the link is interrupted stays, whatever the link caused before and whenever it returns.
+    foreach (var (pressAfter, backAfter) in new[] { (1200, 800), (1200, 5500), (300, 1500) })
+    {
+        session.PadDown(0, 1);
+        await Check("driving", Forward);
+        relay.Interrupted = true;
+        await Task.Delay(pressAfter);
+        _ = session.EStopAsync();
+        await Task.Delay(backAfter);
+        relay.Interrupted = false;
+        await Check($"pressed after {pressAfter} ms, link back {backAfter} ms later: stopped", () => state.Connected && state.EStopActive && car.Stopped, 10);
+        await Holds("and not cleared by itself", () => state.EStopActive && car.Stopped, 2);
+        await session.SetModeAsync(DriveMode.Auto);
+        await Holds("auto mode does not drive either", () => state.EStopActive && car.Stopped, 1);
+        await session.SetModeAsync(DriveMode.Manual);
+        await session.EStopClearAsync();
+        await Check("cleared by the user", () => !state.EStopActive && state.EStopText == "非常停止");
+    }
+    await session.SetModeAsync(DriveMode.Auto);
+    await Check("auto: the car drives", () => !car.Stopped, 8);
+    relay.Interrupted = true;
+    await Check("lost", () => state.Phase == LinkPhase.Reconnecting, 8);
+    await session.EStopAsync();
+    await Check("pressed without a connection: waits to be sent", () => state.EStopText == "停止を送信待ち", 0);
+    relay.Interrupted = false;
+    await Check("sent with the connection: the car stops", () => state.Connected && state.EStopActive && car.Stopped, 10);
+    await Holds("and stays", () => state.EStopActive && car.Stopped, 1.5);
+    await session.SetModeAsync(DriveMode.Manual);
+    await session.EStopClearAsync();
+
+    relay.DelayToPhoneMs = 700;
+    await Task.Delay(1500);
+    session.PadDown(0, 1);
+    await Check("driving on a slow link", Forward, 3);
+    session.PadMove(0, 0.9);
+    session.PadUp();
+    await Check("the stop does not wait for answers", () => car.Stopped, 0.25);
+    relay.DelayToPhoneMs = 0;
+    await Task.Delay(1500);
+
+    Console.WriteLine("--- the UI thread is stuck while the pad is pressed");
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    Thread.Sleep(1500);
+    await Check("the car was stopped meanwhile", () => car.Stopped, 0);
+    await Holds("and stands until the pad is pressed again", () => car.Stopped, 0.5);
+    await Check("said so", () => Logged("アプリの処理が一時的に止まったため"), 0);
+    session.PadDown(0, 1);
+    await Check("drives on a new press", Forward);
+    session.PadUp();
+    await session.ToggleConnectionAsync();
+    state.Host = "127.0.0.1";
+    network.Problem = "試験の例外";
+    await session.ToggleConnectionAsync();
+    await Check("a Wi-Fi request that fails is told, and the car is tried all the same", () => state.Connected && Logged("試験の例外"), 5);
+    network.Problem = null;
 
     Console.WriteLine("--- giving up and disconnecting");
     car.Signal("KILL");

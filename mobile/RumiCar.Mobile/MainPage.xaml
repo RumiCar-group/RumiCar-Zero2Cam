@@ -13,7 +13,7 @@
             <Label x:Name="ConnectionLabel" Text="{Binding ConnectionState}" AutomationId="connection" FontAttributes="Bold" FontSize="15"
                    VerticalOptions="Center" LineBreakMode="TailTruncation"/>
             <Button x:Name="ConnectButton" Text="{Binding ConnectText}" AutomationId="connect" Style="{StaticResource Primary}" Clicked="OnConnectClicked"/>
-            <Button x:Name="EStopButton" Text="非常停止" AutomationId="estop" Style="{StaticResource Danger.Button}" IsEnabled="{Binding Connected}" Pressed="OnEStopPressed"/>
+            <Button x:Name="EStopButton" Text="{Binding EStopText}" AutomationId="estop" Style="{StaticResource Danger.Button}" Padding="2,0" IsEnabled="{Binding InUse}" Pressed="OnEStopPressed"/>
             <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding Connected}" Clicked="OnEStopClearClicked"/>
         </Grid>
 
