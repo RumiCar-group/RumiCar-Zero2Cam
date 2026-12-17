@@ -108,9 +108,9 @@
                             <Label Grid.Column="1" Text="{Binding ManualMaxDrive}" FontAttributes="Bold"/>
                         </Grid>
                         <Slider Maximum="255" Minimum="26" Value="{Binding ManualMaxDrive}" IsEnabled="{Binding DriveSettingsEnabled}" AutomationId="manual-max"/>
-                        <Grid ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="2*,3*">
                             <Label Text="手動の加速"/>
-                            <Label Grid.Column="1" Text="{Binding ManualAccelText}" FontAttributes="Bold"/>
+                            <Label Grid.Column="1" Text="{Binding ManualAccelText}" FontAttributes="Bold" HorizontalTextAlignment="End"/>
                         </Grid>
                         <Slider Maximum="1020" Minimum="0" Value="{Binding ManualAccel}" IsEnabled="{Binding DriveSettingsEnabled}"/>
                         <Grid ColumnDefinitions="*,Auto">
