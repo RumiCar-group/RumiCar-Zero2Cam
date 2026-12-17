@@ -307,7 +307,14 @@ public sealed class DriveSession
                 return;
             }
             ApplyStatus(result);
-            lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            try
+            {
+                lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                State.AddLog("収録の説明を書けません: " + ex.Message);   // a full phone: the connection goes on
+            }
             if (reconnecting)
             {
                 var throttled = result.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var flags) ? flags : 0u;
