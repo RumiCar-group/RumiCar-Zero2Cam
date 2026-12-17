@@ -70,11 +70,16 @@ final class DriveUITest: XCTestCase {
     }
 
     /// The motors had such a duty for so many readings in a row (one reading may fall between the two files' writes).
-    private func held(_ samples: [Double], _ readings: Int = 5, _ condition: (Double) -> Bool) -> Bool {
+    private func held(_ samples: [Double], _ condition: (Double) -> Bool) -> Bool {
+        longest(samples, condition) >= 5
+    }
+
+    private func longest(_ samples: [Double], _ condition: (Double) -> Bool) -> Int {
+        var most = 0
         var run = 0
         for v in samples {
             run = condition(v) ? run + 1 : 0
-            if run == readings { return true }
+            most = max(most, run)
         }
         return false
     }
@@ -85,7 +90,7 @@ final class DriveUITest: XCTestCase {
         for press in 1...3 {
             let samples = pressPad(x, y)
             if held(samples, wrong) { break }
-            if held(samples, 50, expected) {   // for a good half second at least: not the start kick (20 ms at up to the limit)
+            if longest(samples, expected) >= 50 {   // for a good half second at least: not the start kick (20 ms at up to the limit)
                 print("OK   \(what)" + (press > 1 ? " (press \(press))" : ""))
                 return
             }
