@@ -39,7 +39,7 @@
     <!-- Entitlements need a signature; the simulator has neither. -->
     <CodesignEntitlements Condition="!$(RuntimeIdentifier.StartsWith('iossimulator'))">Platforms/iOS/Entitlements.plist</CodesignEntitlements>
     <!-- Everything is compiled ahead of time; the interpreter covers what System.Text.Json instantiates at run time. -->
-    <MtouchInterpreter>-all</MtouchInterpreter>
+    <MtouchInterpreter Condition="!$(RuntimeIdentifier.StartsWith('iossimulator'))">-all</MtouchInterpreter>
   </PropertyGroup>
 
   <ItemGroup>
