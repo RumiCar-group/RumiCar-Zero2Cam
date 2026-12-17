@@ -118,7 +118,7 @@ internal sealed class CarNetwork : ICarNetwork
     private void Bind(Network network)
     {
         _bound = network;
-        _manager.BindProcessToNetwork(network);
+        if (!_manager.BindProcessToNetwork(network)) Android.Util.Log.Warn("RumiCar", $"cannot use network {network}");
     }
 
     /// <param name="car">The car's address, when any Wi-Fi is watched: only the one with a route to it is taken.  Null for the network asked for by name.</param>
