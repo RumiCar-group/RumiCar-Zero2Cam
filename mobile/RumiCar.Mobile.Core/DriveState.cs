@@ -22,6 +22,7 @@ public sealed class DriveState : INotifyPropertyChanged
     private string _connectionState = "切断";
     private string _mode = "";
     private bool _estopActive;
+    private bool _estopRequested;
     private string _estop = "-";
     private string _logicState = "-";
     private string _tof = "- / - / -";
@@ -65,12 +66,15 @@ public sealed class DriveState : INotifyPropertyChanged
             if (!Set(ref _phase, value)) return;
             OnPropertyChanged(nameof(Connected));
             OnPropertyChanged(nameof(Idle));
+            OnPropertyChanged(nameof(InUse));
             OnPropertyChanged(nameof(ConnectText));
         }
     }
     public bool Connected => _phase == LinkPhase.Connected;
     /// <summary>Neither connected nor connecting: the address can be changed.</summary>
     public bool Idle => _phase == LinkPhase.Disconnected;
+    /// <summary>Connected, or connecting again after a loss: 「非常停止」 can be pressed.</summary>
+    public bool InUse => _phase is LinkPhase.Connected or LinkPhase.Reconnecting;
     public string ConnectText => _phase switch
     {
         LinkPhase.Disconnected => "接続",
@@ -97,7 +101,12 @@ public sealed class DriveState : INotifyPropertyChanged
     public bool IsManual => _mode == DriveMode.Manual;
     public bool IsRecordOnly => _mode == DriveMode.RecordOnly;
 
-    public bool EStopActive { get => _estopActive; set => Set(ref _estopActive, value); }
+    /// <summary>The car is in the emergency stop.</summary>
+    public bool EStopActive { get => _estopActive; set { if (Set(ref _estopActive, value)) OnPropertyChanged(nameof(EStopText)); } }
+    /// <summary>「非常停止」 was pressed, and 「解除」 not since.</summary>
+    public bool EStopRequested { get => _estopRequested; set { if (Set(ref _estopRequested, value)) OnPropertyChanged(nameof(EStopText)); } }
+    /// <summary>The words on the button, which is always in sight.</summary>
+    public string EStopText => _estopActive ? "非常停止中" : _estopRequested ? "停止を送信待ち" : "非常停止";
     public string EStop { get => _estop; set => Set(ref _estop, value); }
     public string LogicState { get => _logicState; set => Set(ref _logicState, value); }
     public string Tof { get => _tof; set => Set(ref _tof, value); }

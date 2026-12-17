@@ -63,7 +63,7 @@ public partial class MainPage : ContentPage
             Grid.SetRow(Tabs, 0);
             Grid.SetColumn(Header, 1);
             Header.RowDefinitions = [new(GridLength.Auto)];
-            Header.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(110)), new(GridLength.Auto)];
+            Header.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(124)), new(GridLength.Auto)];
             Place(ConnectionLabel, 0, 0);
             Place(ConnectButton, 0, 1);
             Place(EStopButton, 0, 2);
@@ -131,9 +131,17 @@ public partial class MainPage : ContentPage
     private void ShowFrame(TelemetryFrame frame, IReadOnlyList<OverlayBox> boxes)
     {
         if (frame.Jpeg.Length == 0 || !DriveView.IsVisible) return;   // nothing new to see: no decoding either
-        using var stream = new MemoryStream(frame.Jpeg, writable: false);
-        var image = PlatformImage.FromStream(stream);
-        if (image is null) return;   // not a picture: the next frame follows at once
+        Microsoft.Maui.Graphics.IImage image;
+        try
+        {
+            using var stream = new MemoryStream(frame.Jpeg, writable: false);
+            image = PlatformImage.FromStream(stream);
+            if (image.Width <= 0) return;
+        }
+        catch (Exception)
+        {
+            return;   // a damaged picture: the next frame follows at once
+        }
         _camera.Show(image, boxes);
         Camera.Invalidate();
     }
@@ -182,7 +190,9 @@ public partial class MainPage : ContentPage
 
     private void OnPadDrag(object? sender, TouchEventArgs e)
     {
-        if (Position(e) is { } p) _session.PadMove(p.X, p.Y);
+        // Which finger is which is not told: with a second one the position would jump, so the car stops.
+        if (e.Touches.Length > 1) _session.PadUp();
+        else if (Position(e) is { } p) _session.PadMove(p.X, p.Y);
     }
 
     private void OnPadEnd(object? sender, TouchEventArgs e) => _session.PadUp();
