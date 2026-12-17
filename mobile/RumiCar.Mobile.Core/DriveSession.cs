@@ -231,7 +231,12 @@ public sealed class DriveSession
     {
         var car = new CarConnection(State.Host.Trim());
         car.Log += line => _post(() => State.AddLog(line));
-        car.EventReceived += evt => _post(() => { if (ReferenceEquals(car, _car)) OnCarEvent(evt); });
+        car.EventReceived += evt => _post(() =>
+        {
+            if (!ReferenceEquals(car, _car)) return;
+            try { OnCarEvent(evt); }
+            catch (InvalidOperationException ex) { State.AddLog("車からのデータを読めません: " + ex.Message); }   // a value of another type
+        });
         car.FrameReceived += frame => OnFrameReceived(car, frame);
         car.Disconnected += ex => _post(() => OnDisconnected(car, ex));
         try
@@ -305,7 +310,14 @@ public sealed class DriveSession
                 return;
             }
             ApplyStatus(result);
-            lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            try
+            {
+                lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                State.AddLog("収録の説明を書けません: " + ex.Message);   // a full phone: the connection goes on
+            }
             if (reconnecting)
             {
                 var throttled = result.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var flags) ? flags : 0u;
