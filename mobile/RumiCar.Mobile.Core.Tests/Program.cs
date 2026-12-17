@@ -196,6 +196,13 @@ ui.Run(async () =>
     await Check("connected again", () => state.Connected, 5);
     await Check("the cause", () => state.LinkNote.Contains("スマホの Wi-Fi が車のネットワークから切断されていました", StringComparison.Ordinal));
 
+    network.NoWay = true;
+    network.Raise(PcWifiChange.LeftCarNetwork);
+    await Task.Delay(100);
+    await Holds("without a network that leads to the car nothing is tried", () => state.Phase == LinkPhase.Reconnecting, 4);
+    network.NoWay = false;
+    await Check("connected when the Wi-Fi is back", () => state.Connected, 5);
+
     Console.WriteLine("--- a second phone");
     var otherState = new DriveState { Host = "127.0.0.1" };
     var other = new DriveSession(otherState, new Network(), ui.Post, "0.8.0") { DataRoot = data };

@@ -116,6 +116,21 @@ def wifi_ready():
     raise RuntimeError("the emulator has no Wi-Fi: " + adb("shell", "cmd wifi status", check=False)[:400])
 
 
+def over_wifi():
+    """The application's connections to the car leave through the Wi-Fi: their own address is the one of wlan0."""
+    wifi = re.findall(r"inet (10[0-9.]+)/", adb("shell", "ip", "-4", "addr", "show", "wlan0"))
+    own = []
+    for line in (adb("shell", "cat", "/proc/net/tcp", "/proc/net/tcp6")).splitlines():
+        f = line.split()
+        if len(f) > 3 and f[2].endswith((":15E0", ":15E1")) and f[3] == "01":   # 5600, 5601, established
+            h = f[1].split(":")[0][-8:]
+            own.append(".".join(str(int(h[i:i + 2], 16)) for i in (6, 4, 2, 0)))
+    if not own or any(a not in wifi for a in own):
+        print(f"     connections from {own}, Wi-Fi {wifi}", flush=True)
+        return False
+    return True
+
+
 def wifi_lost():
     adb("shell", "svc", "wifi", "disable")
     for _ in range(50):
@@ -127,8 +142,15 @@ def wifi_lost():
 
 def main():
     adb("wait-for-device")
-    # An emulator reaches this computer over its mobile network as well; a phone never reaches the car that way.
-    adb("shell", "svc", "data", "disable")
+    # As with the car's access point: the Wi-Fi has no internet, so the mobile network is the phone's default one.
+    # (An emulator reaches this computer over that one as well, which a phone never does with the car: see over_wifi.)
+    adb("root")
+    time.sleep(3)
+    adb("wait-for-device")
+    for port in ("80", "443"):   # the system's check for internet fails on the Wi-Fi only
+        adb("shell", "iptables", "-I", "OUTPUT", "-o", "wlan0", "-p", "tcp", "--dport", port, "-j", "REJECT")
+    adb("shell", "svc", "wifi", "disable")
+    time.sleep(3)
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
     wifi_ready()
     adb("uninstall", PACKAGE, check=False)
@@ -160,6 +182,8 @@ def main():
     wifi_ready()
     tap("connect")
     check("connected", lambda: find("connection")[0].get("text") == "接続済み", 20)
+    check("the connections go over the Wi-Fi, not over the mobile network", over_wifi, 0)
+    print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-700", check=False))
     time.sleep(2)
     picture("03-connected")
     tap("mode-manual")
@@ -218,6 +242,7 @@ def main():
         picture("06-wifi-lost")
         adb("shell", "svc", "wifi", "enable")
         check("Wi-Fi back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 80)
+        check("over the Wi-Fi", over_wifi, 0)
         time.sleep(1)
 
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
@@ -256,6 +281,9 @@ if __name__ == "__main__":
         failures.append(str(e))
         picture("99-failure")
     if failures:
+        print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-900", check=False))
+        print(adb("shell", "ip rule; ip route show table all | grep -v local | head -40; ip addr show wlan0", check=False))
+        print(adb("logcat", "-d", "-s", "RumiCar", check=False)[-3000:])
         print(adb("logcat", "-d", "-b", "crash", check=False)[-8000:])
         print(adb("logcat", "-d", "-s", "DOTNET", "AndroidRuntime", "monodroid", "mono-rt", check=False)[-4000:])
     print("all checks passed" if not failures else f"{len(failures)} checks failed")
