@@ -165,6 +165,7 @@ ui.Run(async () =>
     await Check("the ZIP file unpacks to the same recording", () => unpacked.Count == 1 && unpacked[0] with { Directory = "" } == recordings[0] with { Directory = "" });
     var video = RumiCar.Protocol.Recording.SessionVideo.Build(unpacked[0].Directory);
     await Check("the PC's video maker reads it", () => video is { Width: 320, Height: 240, FramesMissingFile: 0, DurationSeconds: > 1.5 });
+
     state.AutoRecord = true;
 
     Console.WriteLine("--- versions");
@@ -248,6 +249,26 @@ ui.Run(async () =>
     network.NoWay = false;
     await Check("connected when the Wi-Fi is back", () => state.Connected, 5);
 
+    Console.WriteLine("--- a recording started by hand, and the link is lost");
+    state.AutoRecord = false;
+    if (state.Recording) session.ToggleRecording();
+    session.ToggleRecording();
+    await Check("recording, started by hand", () => state.Recording);
+    var first = session.RecordingDirectory;
+    await Task.Delay(1000);
+    network.Raise(PcWifiChange.LeftCarNetwork);
+    await Check("after a loss it goes on in another one", () => state.Connected && state.Recording && session.RecordingDirectory != first, 8);
+    await session.SuspendAsync();
+    await session.ResumeAsync();
+    await Check("and after the background", () => state.Connected && state.Recording, 8);
+    session.ToggleRecording();
+    network.Raise(PcWifiChange.LeftCarNetwork);
+    await Task.Delay(300);
+    await Check("connected", () => state.Connected, 8);
+    await Holds("not after 「収録停止」", () => state.Connected && !state.Recording, 0.5);
+    await session.SetModeAsync(DriveMode.Manual);
+    state.AutoRecord = true;
+
     Console.WriteLine("--- a second phone");
     var otherState = new DriveState { Host = "127.0.0.1" };
     var other = new DriveSession(otherState, new Network(), ui.Post, "0.8.0") { DataRoot = data };
@@ -289,6 +310,37 @@ ui.Run(async () =>
         await session.EStopClearAsync();
         await Check("cleared by the user", () => !state.EStopActive && state.EStopText == "非常停止");
     }
+    Console.WriteLine("--- the application is ended by the system after such an e-stop, and started again");
+    session.PadDown(0, 1);
+    await Check("driving", Forward);
+    relay.Interrupted = true;
+    await Task.Delay(1200);
+    _ = session.EStopAsync();
+    await Task.Delay(800);
+    relay.Interrupted = false;
+    await Check("stopped", () => state.Connected && state.EStopActive && car.Stopped, 10);
+    await session.SetModeAsync(DriveMode.Auto);
+    await session.SuspendAsync();
+    var restartedState = new DriveState { Host = Relay.Host, EStopRequested = state.EStopRequested };   // what the application keeps
+    var restarted = new DriveSession(restartedState, new Network(), ui.Post, "0.8.0") { DataRoot = data };
+    await restarted.ToggleConnectionAsync();
+    await Check("connected, the e-stop is shown", () => restartedState.Connected && restartedState.EStopActive && restartedState.EStop.Contains("アプリからの要求", StringComparison.Ordinal), 5);
+    await Holds("and the car stands, in auto mode too", () => restartedState.EStopActive && car.Stopped, 3);
+    await restarted.SetModeAsync(DriveMode.Manual);
+    await restarted.ToggleConnectionAsync();
+    await session.ResumeAsync();
+    await Check("connected", () => state.Connected, 8);
+    await session.EStopClearAsync();
+
+    Console.WriteLine("--- no new image");
+    await Check("images arrive", () => state.Connected && !state.EStopActive && state.Images > 10, 5);
+    var staleBefore = stale;
+    relay.Interrupted = true;
+    await Check("the old one goes, before the connection is given up", () => stale == staleBefore + 1 && state.Connected, 1.6);
+    relay.Interrupted = false;
+    var framesBefore = frames;
+    await Check("images again", () => state.Connected && frames > framesBefore + 10, 8);
+
     await session.SetModeAsync(DriveMode.Auto);
     await Check("auto: the car drives", () => !car.Stopped, 8);
     relay.Interrupted = true;

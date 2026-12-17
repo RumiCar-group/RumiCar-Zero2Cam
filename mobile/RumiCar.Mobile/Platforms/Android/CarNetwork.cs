@@ -43,16 +43,17 @@ internal sealed class CarNetwork : ICarNetwork
             // A network that is gone has no capabilities any more, whether its loss has been reported or not.
             if (_bound is not null && ssid == _ssid && _manager.GetNetworkCapabilities(_bound) is not null) return new NetworkJoin(true, "");
         }
-        Drop();
+        LookAgain();
         _ssid = ssid;
         var car = IPAddress.TryParse(host, out var address) ? Java.Net.InetAddress.GetByAddress(address.GetAddressBytes()) : null;
         if (car is not null)
         {
             // A Wi-Fi that the phone is already on and that has the car's address in its own subnet.  The callback
-            // tells the networks there are now, and goes on to tell the loss of the one that is used.
+            // tells the networks there are now, and goes on to tell the loss of the one that is used.  "Internet" is what a
+            // Wi-Fi joined by the phone claims, with or without it; one given to a request from here (still closing) does not.
             var watch = new Callback(this, car);
             lock (_lock) _callback = watch;
-            _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!, watch);
+            _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.AddCapability(NetCapability.Internet)!.Build()!, watch);
             await Task.WhenAny(watch.Result.Task, Task.Delay(LookTimeout, ct));
             if (watch.Result.Task.IsCompleted)
             {
@@ -72,7 +73,7 @@ internal sealed class CarNetwork : ICarNetwork
         var request = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.SetNetworkSpecifier(specifier)!.Build()!;
         var callback = new Callback(this, null);
         // Meanwhile the phone may join the car's Wi-Fi by itself, or the user in the settings: the request, and with it the
-        // system's dialog, is withdrawn then.  "Internet" is what such a Wi-Fi claims and one given to the request does not.
+        // system's dialog, is withdrawn then.
         var beside = car is null ? null : new Callback(this, car);
         lock (_lock)
         {
@@ -124,13 +125,22 @@ internal sealed class CarNetwork : ICarNetwork
         return new NetworkJoin(false, message, NoWay: active is null || active.HasTransport(TransportType.Cellular));
     }
 
+    /// <summary>Lets go of the network used so far; its loss is told here when the system has not reported it yet.</summary>
+    private void LookAgain()
+    {
+        bool gone;
+        lock (_lock) gone = _bound is not null && _manager.GetNetworkCapabilities(_bound) is null;
+        Drop();
+        if (gone) Changed?.Invoke(new PcWifiEvent(DateTime.Now, PcWifiChange.LeftCarNetwork, _ssid, ""));
+    }
+
     public void Doubt()
     {
         lock (_lock)
         {
             if (_callback is not { Asked: false }) return;
         }
-        Drop();
+        LookAgain();
     }
 
     public void Release()
