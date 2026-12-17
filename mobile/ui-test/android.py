@@ -46,6 +46,11 @@ def find(name, wait=20):
         for n in seen:   # "... isn't responding" about another application, on a slow emulator: "Wait"
             if n.get("resource-id") == "android:id/aerr_wait" and "RumiCar" not in str([m.get("text") for m in seen]):
                 tap_at(tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
+        if any((n.get("text") or "").startswith("Searching for device") for n in seen):
+            # The system's dialog for the car's access point, which the emulator does not have: "Cancel", as a user would.
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1)
+            continue
         for n in seen:
             if name in (n.get("resource-id", "").split("/")[-1], n.get("content-desc"), n.get("text")):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))

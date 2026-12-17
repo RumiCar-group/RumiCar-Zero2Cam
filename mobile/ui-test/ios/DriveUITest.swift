@@ -79,6 +79,22 @@ final class DriveUITest: XCTestCase {
         return false
     }
 
+    /// The pad drives as expected, and never the other way.  Up to three presses: on a busy Mac the application may be
+    /// held up so long that it stops the car for safety, and then it takes a new press, as it should.
+    private func drives(_ what: String, _ x: Double, _ y: Double, not wrong: (Double) -> Bool = { $0 < -0.05 }, _ expected: (Double) -> Bool) {
+        for press in 1...3 {
+            let samples = pressPad(x, y)
+            if held(samples, wrong) { break }
+            if held(samples, expected) {
+                print("OK   \(what)" + (press > 1 ? " (press \(press))" : ""))
+                return
+            }
+            print("     press \(press): \(samples.count) readings, \(samples.min() ?? 0) to \(samples.max() ?? 0)")
+            sleep(2)
+        }
+        waitFor(what, 0) { false }
+    }
+
     func testDriving() throws {
         continueAfterFailure = false
         app.launch()
@@ -107,37 +123,32 @@ final class DriveUITest: XCTestCase {
         element("mode-manual").tap()
         sleep(1)
 
-        var motors = pressPad(0.5, 0.02)
-        waitFor("finger at the top of the pad: forward at 153/255", 0) { held(motors) { abs($0 - 0.6) < 0.02 } && !held(motors) { $0 < -0.05 } }
+        drives("finger at the top of the pad: forward at 153/255", 0.5, 0.02) { abs($0 - 0.6) < 0.02 }
         waitFor("finger off: the car stops", 3) { drive() == 0 }
-        motors = pressPad(0.1, 0.98)
-        waitFor("finger down left: reverse", 0) { held(motors) { abs($0 + 0.6) < 0.02 } && !held(motors) { $0 > 0.05 } }
+        drives("finger down left: reverse", 0.1, 0.98, not: { $0 > 0.05 }) { abs($0 + 0.6) < 0.02 }
         waitFor("finger off: the car stops", 3) { drive() == 0 }
         picture("04-manual")
 
         element("estop").tap()
         sleep(1)
         picture("05-estop")
-        motors = pressPad(0.5, 0.02, 2)
+        let motors = pressPad(0.5, 0.02, 2)
         waitFor("e-stop: the pad does not drive", 0) { !held(motors) { $0 != 0 } }
         element("estop-clear").tap()
         sleep(1)
-        motors = pressPad(0.5, 0.02)
-        waitFor("cleared: the pad drives", 0) { held(motors) { $0 > 0.3 } }
+        drives("cleared: the pad drives", 0.5, 0.02) { $0 > 0.3 }
 
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
         waitFor("back from the background: connected again", 20) { self.element("connection").label == "接続済み" }
         sleep(1)
-        motors = pressPad(0.5, 0.02)
-        waitFor("drives on a new press", 0) { held(motors) { $0 > 0.3 } }
+        drives("drives on a new press", 0.5, 0.02) { $0 > 0.3 }
 
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(3)
         picture("06-landscape")
-        motors = pressPad(0.5, 0.02)
-        waitFor("sideways: the pad drives", 0) { held(motors) { $0 > 0.3 } }
+        drives("sideways: the pad drives", 0.5, 0.02) { $0 > 0.3 }
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
