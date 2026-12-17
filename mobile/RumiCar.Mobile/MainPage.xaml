@@ -5,7 +5,8 @@
              x:Class="RumiCar.Mobile.MainPage"
              x:DataType="core:DriveState"
              BackgroundColor="{StaticResource Window}"
-             SafeAreaEdges="All">
+             SafeAreaEdges="All"
+             HideSoftInputOnTapped="True">
     <Grid x:Name="Root" Padding="12,8,12,16" RowSpacing="8" ColumnSpacing="10" RowDefinitions="Auto,Auto,*">
 
         <!-- Always in reach: connection and emergency stop (laid out by Arrange) -->
@@ -56,6 +57,8 @@
                         </Button.Triggers>
                     </Button>
                 </Grid>
+                <!-- Not seen: a line with Japanese is higher than one without, and the pad must not move under the finger when the text below changes. -->
+                <Label Grid.Row="1" Text="RC 手動" Style="{StaticResource Muted.Label}" MaxLines="1" Opacity="0" AutomationProperties.IsInAccessibleTree="False"/>
                 <Label Grid.Row="1" Text="{Binding ManualStatus}" AutomationId="manual-status" Style="{StaticResource Muted.Label}" LineBreakMode="TailTruncation" MaxLines="1"/>
                 <GraphicsView x:Name="Pad" Grid.Row="2" AutomationId="pad" SemanticProperties.Description="手動走行のパッド。上で前進、下で後退、左右で操舵。離すと停止"
                               StartInteraction="OnPadStart" DragInteraction="OnPadDrag" EndInteraction="OnPadEnd" CancelInteraction="OnPadCancel"/>

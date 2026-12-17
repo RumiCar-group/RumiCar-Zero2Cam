@@ -27,6 +27,12 @@ public partial class MainPage : ContentPage
         session.PadMarkerChanged += ShowMarker;
         session.RecordingsChanged += ListRecordings;
         session.State.PropertyChanged += OnStateChanged;
+#if ANDROID
+        // After the keyboard has closed, MAUI sometimes leaves the page without its bottom inset: the pad then reaches
+        // into the strip of the system's home gesture.  Asked for again once the page has its new size.
+        Root.SizeChanged += (_, _) => Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(300),
+            () => (Root.Handler?.PlatformView as Android.Views.View)?.RequestApplyInsets());
+#endif
         ShowTab(0);
     }
 
@@ -52,6 +58,7 @@ public partial class MainPage : ContentPage
         var landscape = width > height;
         if (landscape == _landscape) return;
         _landscape = landscape;
+        _session.PadUp();   // the pad goes elsewhere under the finger
         Arrange(landscape);
     }
 
