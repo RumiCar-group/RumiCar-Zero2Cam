@@ -38,6 +38,18 @@ def nodes():
     raise RuntimeError("no screen contents: " + out[:300])
 
 
+def answer(seen):
+    """Android's own question about a Wi-Fi without internet, as with the car's: "Yes", as the README tells the user."""
+    if any("no internet access. Stay connected?" in (n.get("text") or "") for n in seen):
+        for n in seen:
+            if n.get("resource-id") == "android:id/button1":
+                print("     Android asks whether to stay on the Wi-Fi without internet: Yes", flush=True)
+                tap_at(tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
+                time.sleep(1)
+                return True
+    return False
+
+
 def find(name, wait=20):
     """The centre and bounds of an element by AutomationId or text."""
     until = time.time() + wait
@@ -46,6 +58,8 @@ def find(name, wait=20):
         for n in seen:   # "... isn't responding" about another application, on a slow emulator: "Wait"
             if n.get("resource-id") == "android:id/aerr_wait" and "RumiCar" not in str([m.get("text") for m in seen]):
                 tap_at(tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
+        if answer(seen):
+            continue
         for n in seen:
             if name in (n.get("resource-id", "").split("/")[-1], n.get("content-desc"), n.get("text")):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
@@ -59,7 +73,10 @@ def find(name, wait=20):
 
 def shown(name):
     """An element's text now, None while something covers the page (the system's dialog for the car's Wi-Fi: it has to go by itself)."""
-    return next((n.get("text") for n in nodes() if n.get("resource-id", "").split("/")[-1] == name), None)
+    seen = nodes()
+    if answer(seen):
+        seen = nodes()
+    return next((n.get("text") for n in seen if n.get("resource-id", "").split("/")[-1] == name), None)
 
 
 def tap(name):
@@ -196,6 +213,11 @@ def small_screen_large_text():
         adb("shell", "wm", "density", "480")
         adb("shell", "settings", "put", "system", "font_scale", "2.0")   # Android makes the page anew for it
         time.sleep(5)
+        # Started anew, as on a phone of that size (MAUI keeps the density that it was started with).
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+        find("connect", wait=90)
+        tap("connect")
         check("large text: connected", lambda: find("connection")[0].get("text") == "接続済み", 30)
         for rotation, width, height in (("0", 1080, 1920), ("1", 1920, 1080)):
             adb("shell", "settings", "put", "system", "user_rotation", rotation)
@@ -316,6 +338,7 @@ def main():
     check("driving", lambda: drive() > 0.3)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     check("home: the car stops", lambda: drive() == 0, 2)
+    touch("UP", cx, y1 + 10)   # the finger leaves the glass after all: Android 16 takes no other touch before
     time.sleep(3)
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     check("back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 20)
