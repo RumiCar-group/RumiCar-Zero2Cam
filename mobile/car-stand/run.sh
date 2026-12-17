@@ -53,7 +53,7 @@ cfg["paths"]["state_dir"] = work + "/state"
 cfg["pwm"]["chip"] = work + "/pwmchip"
 cfg["network"]["ap_connection"] = ""
 if os.environ.get("RUMICAR_STAND_SLOW"):
-    cfg["watchdog_ms"] = 3000
+    cfg["watchdog_ms"] = 2000
     cfg["network"]["heartbeat_timeout_ms"] = 5000
     cfg["network"]["client_timeout_ms"] = 15000
     cfg["camera"]["fps"] = 5
