@@ -34,6 +34,11 @@ public partial class MainPage : ContentPage
             () => (Root.Handler?.PlatformView as Android.Views.View)?.RequestApplyInsets());
 #endif
         ShowTab(0);
+        Pad.SizeChanged += (_, _) => Diag("pad size");
+        DriveView.SizeChanged += (_, _) => Diag("drive size");
+        Root.SizeChanged += (_, _) => Diag("root size");
+        session.State.Log.CollectionChanged += (_, _) => { if (session.State.Log.Count > 0) Diag("log " + session.State.Log[0]); };
+        session.PadMarkerChanged += m => Diag("marker " + (m is { } p ? $"{p.X:F2},{p.Y:F2}" : "none"));
     }
 
     /// <summary>The window is gone for good: the session no longer draws here.</summary>
@@ -334,20 +339,36 @@ public partial class MainPage : ContentPage
     private async void OnModeManualClicked(object? sender, EventArgs e) => await _session.SetModeAsync(DriveMode.Manual);
     private async void OnModeRecordClicked(object? sender, EventArgs e) => await _session.SetModeAsync(DriveMode.RecordOnly);
 
+    private static readonly System.Diagnostics.Stopwatch DiagClock = System.Diagnostics.Stopwatch.StartNew();
+    private void Diag(string what)
+    {
+        var line = $"PADLOG {DateTime.Now:HH:mm:ss.fff} {what} pad {Pad.X:F1},{Pad.Y:F1} {Pad.Width:F1}x{Pad.Height:F1} drive {DriveView.X:F1},{DriveView.Y:F1} {DriveView.Width:F1}x{DriveView.Height:F1} root {Root.Width:F1}x{Root.Height:F1}";
+#if ANDROID
+        var at = new int[2];
+        (Pad.Handler?.PlatformView as Android.Views.View)?.GetLocationOnScreen(at);
+        Android.Util.Log.Info("RumiCar", line + $" screen {at[0]},{at[1]}");
+#else
+        try { File.AppendAllText("/tmp/padlog.txt", line + "\n"); } catch (Exception) { }
+#endif
+    }
+    private static string T(TouchEventArgs e) => string.Join(" ", e.Touches.Select(t => $"({t.X:F1},{t.Y:F1})"));
+
     private void OnPadStart(object? sender, TouchEventArgs e)
     {
+        Diag("start " + T(e));
         if (Position(e) is { } p) _session.PadDown(p.X, p.Y);
     }
 
     private void OnPadDrag(object? sender, TouchEventArgs e)
     {
+        Diag("drag " + T(e));
         // Which finger is which is not told: with a second one the position would jump, so the car stops.
         if (e.Touches.Length > 1) _session.PadUp();
         else if (Position(e) is { } p) _session.PadMove(p.X, p.Y);
     }
 
-    private void OnPadEnd(object? sender, TouchEventArgs e) => _session.PadUp();
-    private void OnPadCancel(object? sender, EventArgs e) => _session.PadUp();
+    private void OnPadEnd(object? sender, TouchEventArgs e) { Diag("end " + T(e)); _session.PadUp(); }
+    private void OnPadCancel(object? sender, EventArgs e) { Diag("cancel"); _session.PadUp(); }
 
     /// <summary>−1..+1 from the pad's centre, x to the right and y up (outside the pad: beyond 1, clamped by ManualInput).</summary>
     private (double X, double Y)? Position(TouchEventArgs e)

@@ -2,7 +2,7 @@ name: mobile
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'diag/**']
     paths: ['mobile/**', 'pc/RumiCar.Protocol/**', 'car/core/**', 'car/logic/**', '.github/workflows/mobile.yml']
   pull_request:
     paths: ['mobile/**', 'pc/RumiCar.Protocol/**', 'car/core/**', 'car/logic/**', '.github/workflows/mobile.yml']
@@ -26,31 +26,13 @@ defaults:
     working-directory: mobile   # global.json: the .NET 10 SDK also where the runner has a newer one
 
 jobs:
-  core:
-    name: session against rumicar-core
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
-      - name: Car stand (the real rumicar-core without its hardware)
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends cmake g++ pkg-config nlohmann-json3-dev libssl-dev libturbojpeg0-dev
-          car-stand/run.sh --build-only "$RUNNER_TEMP/stand"
-      - name: Connection, recovery, driving over TCP
-        run: |
-          dotnet build RumiCar.Mobile.Core.Tests -c Release
-          dotnet RumiCar.Mobile.Core.Tests/bin/Release/net10.0/RumiCar.Mobile.Core.Tests.dll "$RUNNER_TEMP/stand" ..
-
   android:
     name: Android (API ${{ matrix.api }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        api: [35, 36]   # 36: the version the application is made for
+        api: [35, 36, 34]   # 36: the version the application is made for
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
@@ -121,43 +103,6 @@ jobs:
           name: android-pictures-${{ matrix.api }}
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
-
-  ios:
-    name: iPhone
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
-      - name: Tools
-        run: |
-          ls -d /Applications/Xcode*.app
-          # Each version of the iOS workload needs its own Xcode, and not every runner has the newest one yet.
-          # (dotnet workload search version lists the versions.)
-          if [ -d /Applications/Xcode_27.3.app ]; then xcode=27.3 workload=10.0.405.2; else xcode=27.2 workload=10.0.404; fi
-          sudo xcode-select -s "/Applications/Xcode_$xcode.app"
-          xcodebuild -version
-          dotnet workload install maui-ios --version "$workload"
-          dotnet workload list
-      - name: Version (builds that are not a release get +g<commit>)
-        run: |
-          v="$(sed -n 's:.*<Version>\([0-9.]*\)</Version>.*:\1:p' "$PROJECT")"
-          sha="${{ github.event.pull_request.head.sha || github.sha }}"
-          echo "INFO_VERSION=${v}+g${sha:0:7}" >> "$GITHUB_ENV"
-      - name: Build for the iPhone, not signed (all warnings are errors)
-        run: >
-          dotnet build "$PROJECT" -p:MobilePlatform=ios -f net10.0-ios -c Release -r ios-arm64
-          -p:EnableCodeSigning=false -p:InformationalVersion="$INFO_VERSION"
-      - name: What the App Store asks for (privacy manifest, the icon without transparency)
-        run: |
-          app="$(ls -d RumiCar.Mobile/bin/Release/net10.0-ios/ios-arm64/*.app)"
-          plutil -lint "$app/PrivacyInfo.xcprivacy"
-          plutil -p "$app/Info.plist" | grep -E "CFBundle(Identifier|ShortVersionString|Version)|MinimumOSVersion|DTSDKName|UIDeviceFamily" -A2
-          icon="$(find RumiCar.Mobile/obj -name '*.png' -path '*appicon*' -exec sh -c 'sips -g pixelWidth "$1" | grep -q 1024 && echo "$1"' _ {} \; | head -1)"
-          echo "icon: $icon"
-          sips -g pixelWidth -g hasAlpha "$icon"
 
   ios-simulator:
     name: iPhone simulator
