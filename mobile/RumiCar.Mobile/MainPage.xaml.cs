@@ -131,6 +131,7 @@ public partial class MainPage : ContentPage
             button.FontAttributes = i == index ? FontAttributes.Bold : FontAttributes.None;
             button.BorderColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Line"];
             button.TextColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Text"];
+            SemanticProperties.SetDescription(button, i == index ? button.Text + "、選択中" : button.Text);
         }
         ListRecordings();
     }
