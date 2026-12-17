@@ -223,10 +223,10 @@ ui.Run(async () =>
     await Check("disconnected", () => state.Idle && stale > 0 && !state.DriveSettingsEnabled && state.Mode == "");
     await Holds("and not connected again by itself", () => state.Idle, 3);
 
-    await Check("every connection was recorded, every recording is complete", () => Recordings.List(data) is { Count: >= 4 } all && all.All(r => r.Length is not null && r.Frames > 0), 0);
+    await Check("connections were recorded by themselves, empty ones left out", () => Recordings.List(data) is { Count: >= 3 } all && all.All(r => r.Length is not null && r.Frames > 0), 0);
     foreach (var r in Recordings.List(data))
     {
-        if (r.Length is null || r.Frames == 0) Console.WriteLine($"     {r.Name}: {r.Details}");
+        Console.WriteLine($"     {r.Name}: {r.Details}");
         Recordings.Delete(r);
     }
     await Check("deleted", () => Recordings.List(data).Count == 0, 0);
