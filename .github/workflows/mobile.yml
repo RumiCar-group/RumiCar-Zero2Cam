@@ -107,11 +107,12 @@ jobs:
       - name: Tools
         run: |
           ls -d /Applications/Xcode*.app
-          # Each version of the iOS workload needs its own Xcode: this one Xcode 27.2, the newest on the runner.
+          # Each version of the iOS workload needs its own Xcode, and not every runner has the newest one yet.
           # (dotnet workload search version lists the versions.)
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
+          if [ -d /Applications/Xcode_27.3.app ]; then xcode=27.3 workload=10.0.405.2; else xcode=27.2 workload=10.0.404; fi
+          sudo xcode-select -s "/Applications/Xcode_$xcode.app"
           xcodebuild -version
-          dotnet workload install maui-ios --version 10.0.404
+          dotnet workload install maui-ios --version "$workload"
           dotnet workload list
       - name: Version (builds that are not a release get +g<commit>)
         run: |

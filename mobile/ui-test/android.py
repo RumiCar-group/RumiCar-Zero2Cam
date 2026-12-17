@@ -113,8 +113,9 @@ def main():
     picture("01-start")
 
     # The address of the stand, and no Wi-Fi switching (the stand is on the device's normal network).
+    time.sleep(3)   # the first seconds after the start are slow on an emulator
     tap("tab-settings")
-    find("tab-settings")
+    find("手動の最大出力")
     adb("shell", "input", "swipe", "500", "1500", "500", "300", "300")
     time.sleep(1)
     picture("02-settings")
