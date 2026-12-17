@@ -112,7 +112,7 @@ public sealed class CarConnection : IAsyncDisposable
     public static TimeSpan LinkTimeoutFromHello(JsonElement? hello)
     {
         if (hello is JsonElement e && e.ValueKind == JsonValueKind.Object && e.TryGetProperty("client_timeout_ms", out var v)
-            && v.TryGetInt32(out var ms) && ms >= 1000)
+            && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var ms) && ms >= 1000)
             return TimeSpan.FromMilliseconds(ms);
         return DefaultLinkTimeout;
     }

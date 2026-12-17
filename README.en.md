@@ -754,11 +754,11 @@ An application that connects an iPhone (iOS 15 or later) or an Android phone (10
 
 Differences from the PC:
 
-- **Wi-Fi**: 接続 (connect) asks the phone to join the car's Wi-Fi, and the system shows its own dialog. Joining it in the system's settings beforehand works as well. An iPhone also asks once for permission to find devices on the local network. When the application joined it, 切断 (disconnect) returns the phone to the Wi-Fi it was on; when it was joined in the settings, change it back there. After an interruption the application waits for the phone to return to the car's Wi-Fi and connects again.
+- **Wi-Fi**: 接続 (connect) asks the phone to join the car's Wi-Fi, and the system shows its own dialog. Joining it in the system's settings beforehand works as well. When Android says that the network has no internet access and asks whether to stay connected, answer yes. An iPhone also asks once for permission to find devices on the local network. When the application joined it, 切断 (disconnect) returns the phone to the Wi-Fi it was on; when it was joined in the settings, change it back there. After an interruption, when the Wi-Fi was joined in the settings, the application waits for the phone to return to it and connects again; otherwise it asks for the Wi-Fi again (the system's dialog may appear).
 - **Application in the background**: the connection and the recording end, and the application connects again when it returns. A car in manual mode stops. **A car in auto mode drives on**, as when the PC loses the connection.
-- **Emergency stop**: pressed while the link is interrupted, it is sent as soon as the connection is back. It is never cleared except with 解除 (clear), also after the application has been closed and started again.
+- **Emergency stop**: pressed while the link is interrupted, it is sent as soon as the connection is back. This application never clears it except with 解除 (clear), also after it has been closed and started again. Before it has been sent, 解除 takes it back without a connection as well. Another application that connects (the PC, for example) may clear it: by its user, or automatically when the car takes it for an e-stop caused by the link.
 - **Camera image**: when no new image arrives for a second, the old one is removed and 画像を待っています (waiting for images) is shown.
-- **Recording**: it does not start by itself unless set to (about 1 GB per hour). One started with 収録開始 goes on as another recording after an interruption. Videos and SD cards are made with the PC application.
+- **Recording**: it does not start by itself unless set to (about 1 GB per hour). One started with 収録開始 goes on as another recording after an interruption (not after more than 10 minutes in the background). Videos and SD cards are made with the PC application.
 
 # For developers
 

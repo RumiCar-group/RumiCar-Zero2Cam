@@ -115,7 +115,7 @@ internal sealed class CarNetwork : ICarNetwork
             if (own) _callback = beside;
             _beside = null;
         }
-        if (over is not null) _manager.UnregisterNetworkCallback(over);
+        Unregister(over);
         return own;
     }
 
@@ -159,8 +159,20 @@ internal sealed class CarNetwork : ICarNetwork
             _bound = null;
         }
         _manager.BindProcessToNetwork(null);
-        if (callback is not null) _manager.UnregisterNetworkCallback(callback);
-        if (beside is not null) _manager.UnregisterNetworkCallback(beside);
+        Unregister(callback);
+        Unregister(beside);
+    }
+
+    private void Unregister(Callback? callback)
+    {
+        try
+        {
+            if (callback is not null) _manager.UnregisterNetworkCallback(callback);
+        }
+        catch (Java.Lang.IllegalArgumentException)
+        {
+            // Never registered: the system had refused it.
+        }
     }
 
     private void Bind(Network network)

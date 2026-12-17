@@ -127,7 +127,7 @@ public static class TelemetryFrameCodec
         {
             return DecodeResult.Corrupt;
         }
-        if (header is null || header.TofMm.Length != 3) return DecodeResult.Corrupt;
+        if (header is not { TofMm.Length: 3, Mode: not null, StateName: not null }) return DecodeResult.Corrupt;
 
         var jpeg = data.Slice(FixedHeaderBytes + headerLen, (int)payloadLen).ToArray();
         frame = new TelemetryFrame { Header = header, Jpeg = jpeg };

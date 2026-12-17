@@ -231,7 +231,12 @@ public sealed class DriveSession
     {
         var car = new CarConnection(State.Host.Trim());
         car.Log += line => _post(() => State.AddLog(line));
-        car.EventReceived += evt => _post(() => { if (ReferenceEquals(car, _car)) OnCarEvent(evt); });
+        car.EventReceived += evt => _post(() =>
+        {
+            if (!ReferenceEquals(car, _car)) return;
+            try { OnCarEvent(evt); }
+            catch (InvalidOperationException ex) { State.AddLog("車からのデータを読めません: " + ex.Message); }   // a value of another type
+        });
         car.FrameReceived += frame => OnFrameReceived(car, frame);
         car.Disconnected += ex => _post(() => OnDisconnected(car, ex));
         try
@@ -305,7 +310,14 @@ public sealed class DriveSession
                 return;
             }
             ApplyStatus(result);
-            lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            try
+            {
+                lock (_writerLock) _writer?.UpdateInfo(SessionDescription());   // started before the status was known
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                State.AddLog("収録の説明を書けません: " + ex.Message);   // a full phone: the connection goes on
+            }
             if (reconnecting)
             {
                 var throttled = result.TryGetProperty("throttled", out var th) && th.TryGetUInt32(out var flags) ? flags : 0u;
@@ -422,6 +434,7 @@ public sealed class DriveSession
     {
         if (_suspended) return;
         _suspended = true;
+        _suspendedAt = _clock.Elapsed;
         _resume = _car is not null || State.Phase == LinkPhase.Reconnecting;
         var auto = State.IsAuto;
         _connecting?.Cancel();
@@ -438,6 +451,7 @@ public sealed class DriveSession
     {
         if (!_suspended) return;
         _suspended = false;
+        if (_clock.Elapsed - _suspendedAt > KeepRecordingFor) _keepRecording = false;
         var resume = _resume;
         _resume = false;
         if (_car is not null || _connecting is not null && !_connecting.IsCancellationRequested) return;
@@ -644,6 +658,10 @@ public sealed class DriveSession
 
     // 「収録開始」 was pressed: after an interruption another recording begins with the connection, until 「収録停止」 or 「切断」.
     private bool _keepRecording;
+    private TimeSpan _suspendedAt;
+
+    /// <summary>After this long in the background a recording does not go on by itself: the user has done something else.</summary>
+    private static readonly TimeSpan KeepRecordingFor = TimeSpan.FromMinutes(10);
 
     /// <summary>「収録開始」 / 「収録停止」.</summary>
     public void ToggleRecording()
@@ -772,7 +790,8 @@ public sealed class DriveSession
         State.EStopRequested = false;
         _manual.Stop();
         _manualSent = null;   // the car dropped the manual command with the e-stop
-        await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
+        if (_car is null) State.AddLog("非常停止解除: 車に接続していないため、次の接続で非常停止を送るのをやめます（車が非常停止中の場合は、接続してから解除してください）");
+        else await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
     }
 
     /// <summary>
@@ -886,6 +905,7 @@ public sealed class DriveSession
             // The car loads a program before it takes it: one with a mistake is on the car then, but not in use.
             var refusal = prepared.IsProgram ? await ActivateNowAsync("pack", plan.DirectoryName) : null;
             State.PushStatus = !prepared.IsProgram ? $"送信完了: {plan.DirectoryName}（「使う」で切り替え）"
+                : refusal is not null && !car.IsConnected ? $"{plan.DirectoryName} を送信しましたが、切り替えの結果を受け取る前に通信が切れました。再接続後に使用中の版を確認してください"
                 : refusal is null ? $"送信完了: {plan.DirectoryName} を使用中です（「自動」で走行を開始します）"
                 : $"{plan.DirectoryName} を送信しましたが、使用できません。車は元の版（{_currentPack}）のままです: {refusal}";
         }
