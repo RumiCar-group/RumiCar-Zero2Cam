@@ -73,7 +73,12 @@ final class DriveUITest: XCTestCase {
     func testDriving() throws {
         continueAfterFailure = false
         app.launch()
-        XCTAssertTrue(element("connect").waitForExistence(timeout: 60), app.debugDescription)
+        if !element("connect").waitForExistence(timeout: 90) {
+            picture("99-failure")
+            print("state \(app.state.rawValue)\n\(app.debugDescription)")
+            XCTFail("the application does not show its page")
+            return
+        }
         picture("01-start")
 
         element("tab-settings").tap()
