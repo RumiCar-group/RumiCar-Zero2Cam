@@ -905,6 +905,7 @@ public sealed class DriveSession
             // The car loads a program before it takes it: one with a mistake is on the car then, but not in use.
             var refusal = prepared.IsProgram ? await ActivateNowAsync("pack", plan.DirectoryName) : null;
             State.PushStatus = !prepared.IsProgram ? $"送信完了: {plan.DirectoryName}（「使う」で切り替え）"
+                : refusal is not null && !car.IsConnected ? $"{plan.DirectoryName} を送信しましたが、切り替えの結果を受け取る前に通信が切れました。再接続後に使用中の版を確認してください"
                 : refusal is null ? $"送信完了: {plan.DirectoryName} を使用中です（「自動」で走行を開始します）"
                 : $"{plan.DirectoryName} を送信しましたが、使用できません。車は元の版（{_currentPack}）のままです: {refusal}";
         }
