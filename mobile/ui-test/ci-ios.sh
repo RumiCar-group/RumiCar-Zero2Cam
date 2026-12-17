@@ -4,13 +4,7 @@
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$3"
-RUMICAR_STAND_SLOW=1 "$here/../car-stand/run.sh" "$2" > "$2.log" 2>&1 &
-stand=$!
-for i in $(seq 240); do
-  grep -q "control loop started" "$2.log" 2>/dev/null && break
-  kill -0 "$stand" 2>/dev/null || { tail -80 "$2.log"; exit 1; }
-  sleep 1
-done
+"$here/../car-stand/run.sh" --build-only "$2"
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 all = [d for r, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in r for d in ds if d["name"].startswith("iPhone 1")]
@@ -19,15 +13,21 @@ print(all[0]["udid"])')"
 # Each step with a limit in seconds: a simulator on a busy runner sometimes does not answer at all.
 limited() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
 step() { echo "--- $(date -u +%T) $*"; }
-for try in 1 2 3; do
-  step "boot, try $try"
-  limited 60 xcrun simctl boot "$device" || true
-  limited 300 xcrun simctl bootstatus "$device" -b > /dev/null && limited 120 xcrun simctl install "$device" "$1" && break
-  [ "$try" = 3 ] && { echo "the simulator does not start"; exit 1; }
-  limited 60 xcrun simctl shutdown "$device" || true
-  limited 60 xcrun simctl erase "$device" || true
-done
+step "boot"
+limited 120 xcrun simctl boot "$device" || true
+# The first start of a simulator prepares its data: minutes on a slow runner.
+limited 1200 xcrun simctl bootstatus "$device" -b | tail -3 || { echo "the simulator does not start"; exit 1; }
+step "install"
+limited 300 xcrun simctl install "$device" "$1"
 xcrun simctl list devices | grep "$device"
+# The car only now: the first start of a simulator takes all the Mac has.
+RUMICAR_STAND_SLOW=1 "$here/../car-stand/run.sh" "$2" > "$2.log" 2>&1 &
+stand=$!
+for i in $(seq 240); do
+  grep -q "control loop started" "$2.log" 2>/dev/null && break
+  kill -0 "$stand" 2>/dev/null || { tail -80 "$2.log"; exit 1; }
+  sleep 1
+done
 # Once by itself: what the application writes when it starts, and a picture.
 limited 40 xcrun simctl launch --console-pty --terminate-running-process "$device" com.rumicar.drivemanager > "$2-launch.log" 2>&1 < /dev/null &
 sleep 35

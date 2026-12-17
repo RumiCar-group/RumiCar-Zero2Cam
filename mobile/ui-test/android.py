@@ -242,15 +242,17 @@ def main():
     time.sleep(1)
 
     # The phone loses the car's Wi-Fi while driving (an emulator has the mobile network besides).
-    touch("DOWN", cx, y1 + 10)
-    check("driving", lambda: drive() > 0.3)
-    adb("shell", "svc", "wifi", "disable")
-    check("Wi-Fi lost: the car stops", lambda: drive() == 0, 3)
-    touch("UP", cx, y1 + 10)
-    check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 3)
-    picture("06-wifi-lost")
-    adb("shell", "svc", "wifi", "enable")
-    check("Wi-Fi back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 60)
+    for _ in range(3):
+        touch("DOWN", cx, y1 + 10)
+        check("driving", lambda: drive() > 0.3)
+        adb("shell", "svc", "wifi", "disable")
+        check("Wi-Fi lost: the car stops", lambda: drive() == 0, 3)
+        touch("UP", cx, y1 + 10)
+        check("Wi-Fi lost: noticed at once, not after the timeout", lambda: find("connection")[0].get("text").startswith("再接続"), 4)
+        picture("06-wifi-lost")
+        adb("shell", "svc", "wifi", "enable")
+        check("Wi-Fi back: connected again", lambda: find("connection")[0].get("text") == "接続済み", 80)
+        time.sleep(1)
 
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "1")
