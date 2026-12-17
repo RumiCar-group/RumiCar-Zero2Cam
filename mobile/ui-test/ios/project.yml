@@ -1,0 +1,25 @@
+# The UI test for the iPhone application (xcodegen makes the Xcode project).
+name: DriveUITest
+options:
+  bundleIdPrefix: com.rumicar.test
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  DriveUITest:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [DriveUITest.swift]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGNING_ALLOWED: NO
+      SWIFT_VERSION: "5.0"
+schemes:
+  DriveUITest:
+    build:
+      targets:
+        DriveUITest: [test]
+    test:
+      targets: [DriveUITest]
+      environmentVariables:
+        STAND: "$(STAND)"
+        PICTURES: "$(PICTURES)"

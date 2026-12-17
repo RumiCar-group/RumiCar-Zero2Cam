@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Application xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="RumiCar.Mobile.App"
+             UserAppTheme="Light">
+    <Application.Resources>
+        <ResourceDictionary>
+            <!-- The colours of the PC's drive manager -->
+            <Color x:Key="Window">#F3F4F6</Color>
+            <Color x:Key="Surface">#FFFFFF</Color>
+            <Color x:Key="Line">#D1D5DB</Color>
+            <Color x:Key="Text">#111827</Color>
+            <Color x:Key="Muted">#4B5563</Color>
+            <Color x:Key="Accent">#1D4ED8</Color>
+            <Color x:Key="Danger">#B91C1C</Color>
+            <Color x:Key="DangerSoft">#FEE2E2</Color>
+            <Color x:Key="Disabled">#E5E7EB</Color>
+            <Color x:Key="DisabledText">#6B7280</Color>
+
+            <Style TargetType="Label">
+                <Setter Property="TextColor" Value="{StaticResource Text}"/>
+                <Setter Property="FontSize" Value="14"/>
+            </Style>
+            <Style x:Key="Muted.Label" TargetType="Label">
+                <Setter Property="TextColor" Value="{StaticResource Muted}"/>
+                <Setter Property="FontSize" Value="13"/>
+            </Style>
+            <Style x:Key="Section" TargetType="Label">
+                <Setter Property="TextColor" Value="{StaticResource Text}"/>
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontAttributes" Value="Bold"/>
+            </Style>
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="BackgroundColor" Value="{StaticResource Surface}"/>
+                <Setter Property="Stroke" Value="{StaticResource Line}"/>
+                <Setter Property="StrokeShape" Value="RoundRectangle 8"/>
+                <Setter Property="Padding" Value="14"/>
+            </Style>
+            <Style x:Key="Base.Button" TargetType="Button">
+                <Setter Property="BackgroundColor" Value="{StaticResource Surface}"/>
+                <Setter Property="TextColor" Value="{StaticResource Text}"/>
+                <Setter Property="BorderColor" Value="{StaticResource Line}"/>
+                <Setter Property="BorderWidth" Value="1"/>
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="FontSize" Value="15"/>
+                <Setter Property="Padding" Value="10,0"/>
+                <Setter Property="MinimumHeightRequest" Value="44"/>
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal"/>
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="BackgroundColor" Value="{StaticResource Disabled}"/>
+                                    <Setter Property="TextColor" Value="{StaticResource DisabledText}"/>
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
+            </Style>
+            <Style TargetType="Button" BasedOn="{StaticResource Base.Button}"/>
+            <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Base.Button}">
+                <Setter Property="BackgroundColor" Value="{StaticResource Accent}"/>
+                <Setter Property="TextColor" Value="White"/>
+                <Setter Property="BorderWidth" Value="0"/>
+            </Style>
+            <Style x:Key="Danger.Button" TargetType="Button" BasedOn="{StaticResource Base.Button}">
+                <Setter Property="BackgroundColor" Value="{StaticResource Danger}"/>
+                <Setter Property="TextColor" Value="White"/>
+                <Setter Property="BorderWidth" Value="0"/>
+                <Setter Property="FontAttributes" Value="Bold"/>
+                <Setter Property="FontSize" Value="17"/>
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

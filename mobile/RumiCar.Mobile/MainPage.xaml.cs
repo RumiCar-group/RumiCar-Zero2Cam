@@ -1,0 +1,207 @@
+using Microsoft.Maui.Graphics.Platform;
+using RumiCar.Mobile.Core;
+using RumiCar.Protocol.Control;
+using RumiCar.Protocol.Telemetry;
+
+namespace RumiCar.Mobile;
+
+public partial class MainPage : ContentPage
+{
+    private readonly DriveSession _session;
+    private readonly CameraDrawable _camera = new() { Note = "未接続" };
+    private readonly PadDrawable _pad = new();
+    private bool? _landscape;
+    private bool _detached;
+
+    public MainPage(DriveSession session)
+    {
+        InitializeComponent();
+        _session = session;
+        BindingContext = session.State;
+        Camera.Drawable = _camera;
+        Pad.Drawable = _pad;
+        _pad.Enabled = session.State.ManualEnabled;
+        VersionLabel.Text = "RumiCar 走行管理 " + App.Version;
+        session.FrameReady += ShowFrame;
+        session.ImageStale += ClearImage;
+        session.PadMarkerChanged += ShowMarker;
+        session.State.PropertyChanged += OnStateChanged;
+        ShowTab(0);
+    }
+
+    /// <summary>The window is gone for good: the session no longer draws here.</summary>
+    public void Detach()
+    {
+        if (_detached) return;
+        _detached = true;
+        _session.FrameReady -= ShowFrame;
+        _session.ImageStale -= ClearImage;
+        _session.PadMarkerChanged -= ShowMarker;
+        _session.State.PropertyChanged -= OnStateChanged;
+        _camera.Show(null, Array.Empty<OverlayBox>());
+    }
+
+    // --- layout: upright the pad is under the image, sideways beside it ------------------------
+
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0 || height <= 0) return;
+        var landscape = width > height;
+        if (landscape == _landscape) return;
+        _landscape = landscape;
+        Arrange(landscape);
+    }
+
+    private void Arrange(bool landscape)
+    {
+        if (landscape)
+        {
+            // One row: the height is needed for the image and the pad.
+            Root.RowDefinitions = [new(GridLength.Auto), new(new GridLength(0)), new(GridLength.Star)];
+            Root.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)];
+            Grid.SetRow(Tabs, 0);
+            Grid.SetColumn(Header, 1);
+            Header.RowDefinitions = [new(GridLength.Auto)];
+            Header.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(new GridLength(124)), new(GridLength.Auto)];
+            Place(ConnectionLabel, 0, 0);
+            Place(ConnectButton, 0, 1);
+            Place(EStopButton, 0, 2);
+            Place(EStopClearButton, 0, 3);
+            DriveView.RowDefinitions = [new(GridLength.Star)];
+            DriveView.ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)];
+            Place(Camera, 0, 0);
+            Place(DriveControls, 0, 1);
+        }
+        else
+        {
+            Root.RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star)];
+            Root.ColumnDefinitions = [new(GridLength.Star)];
+            Grid.SetRow(Tabs, 1);
+            Grid.SetColumn(Header, 0);
+            Header.RowDefinitions = [new(GridLength.Auto), new(new GridLength(52))];
+            Header.ColumnDefinitions = [new(new GridLength(2, GridUnitType.Star)), new(GridLength.Star)];
+            Place(ConnectionLabel, 0, 0);
+            Place(ConnectButton, 0, 1);
+            Place(EStopButton, 1, 0);
+            Place(EStopClearButton, 1, 1);
+            DriveView.RowDefinitions = [new(new GridLength(5, GridUnitType.Star)), new(new GridLength(6, GridUnitType.Star))];
+            DriveView.ColumnDefinitions = [new(GridLength.Star)];
+            Place(Camera, 0, 0);
+            Place(DriveControls, 1, 0);
+        }
+        foreach (View body in new View[] { DriveView, StatusView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
+    }
+
+    private static void Place(View view, int row, int column)
+    {
+        Grid.SetRow(view, row);
+        Grid.SetColumn(view, column);
+    }
+
+    private void OnTabClicked(object? sender, EventArgs e) => ShowTab(Tabs.Children.IndexOf((IView)sender!));
+
+    private void ShowTab(int index)
+    {
+        var bodies = new View[] { DriveView, StatusView, SettingsView, LogView };
+        _session.PadUp();   // the pad may go out of sight under the finger
+        for (var i = 0; i < bodies.Length; i++)
+        {
+            bodies[i].IsVisible = i == index;
+            var button = (Button)Tabs.Children[i];
+            button.FontAttributes = i == index ? FontAttributes.Bold : FontAttributes.None;
+            button.BorderColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Line"];
+            button.TextColor = (Color)Application.Current!.Resources[i == index ? "Accent" : "Text"];
+        }
+    }
+
+    /// <summary>Back (Android): to 「走行」 first; while the car is in use it does not close the application.</summary>
+    protected override bool OnBackButtonPressed()
+    {
+        if (!DriveView.IsVisible)
+        {
+            ShowTab(0);
+            return true;
+        }
+        return !_session.State.Idle || base.OnBackButtonPressed();
+    }
+
+    // --- what the session shows --------------------------------------------------------------------
+
+    private void ShowFrame(TelemetryFrame frame, IReadOnlyList<OverlayBox> boxes)
+    {
+        if (frame.Jpeg.Length == 0 || !DriveView.IsVisible) return;   // nothing new to see: no decoding either
+        Microsoft.Maui.Graphics.IImage image;
+        try
+        {
+            using var stream = new MemoryStream(frame.Jpeg, writable: false);
+            image = PlatformImage.FromStream(stream);
+            if (image.Width <= 0) return;
+        }
+        catch (Exception)
+        {
+            return;   // a damaged picture: the next frame follows at once
+        }
+        _camera.Show(image, boxes);
+        Camera.Invalidate();
+    }
+
+    private void ClearImage()
+    {
+        _camera.Note = !_session.State.ShowImage ? "画像表示はオフ" : _session.State.Idle ? "未接続" : "画像を待っています";
+        _camera.Show(null, Array.Empty<OverlayBox>());
+        Camera.Invalidate();
+    }
+
+    private void ShowMarker((double X, double Y)? marker)
+    {
+        _pad.Marker = marker;
+        Pad.Invalidate();
+    }
+
+    private void OnStateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(DriveState.ManualEnabled):
+                _pad.Enabled = _session.State.ManualEnabled;
+                Pad.Invalidate();
+                break;
+            case nameof(DriveState.Phase):
+                if (!_session.State.Connected) ClearImage();
+                break;
+        }
+    }
+
+    // --- controls -------------------------------------------------------------------------------------
+
+    private async void OnConnectClicked(object? sender, EventArgs e) => await _session.ToggleConnectionAsync();
+    // On the press, not on the release of the button.
+    private async void OnEStopPressed(object? sender, EventArgs e) => await _session.EStopAsync();
+    private async void OnEStopClearClicked(object? sender, EventArgs e) => await _session.EStopClearAsync();
+    private async void OnModeAutoClicked(object? sender, EventArgs e) => await _session.SetModeAsync(DriveMode.Auto);
+    private async void OnModeManualClicked(object? sender, EventArgs e) => await _session.SetModeAsync(DriveMode.Manual);
+    private async void OnModeRecordClicked(object? sender, EventArgs e) => await _session.SetModeAsync(DriveMode.RecordOnly);
+
+    private void OnPadStart(object? sender, TouchEventArgs e)
+    {
+        if (Position(e) is { } p) _session.PadDown(p.X, p.Y);
+    }
+
+    private void OnPadDrag(object? sender, TouchEventArgs e)
+    {
+        // Which finger is which is not told: with a second one the position would jump, so the car stops.
+        if (e.Touches.Length > 1) _session.PadUp();
+        else if (Position(e) is { } p) _session.PadMove(p.X, p.Y);
+    }
+
+    private void OnPadEnd(object? sender, TouchEventArgs e) => _session.PadUp();
+    private void OnPadCancel(object? sender, EventArgs e) => _session.PadUp();
+
+    /// <summary>−1..+1 from the pad's centre, x to the right and y up (outside the pad: beyond 1, clamped by ManualInput).</summary>
+    private (double X, double Y)? Position(TouchEventArgs e)
+    {
+        if (e.Touches.Length == 0 || Pad.Width <= 0 || Pad.Height <= 0) return null;
+        return (e.Touches[0].X / Pad.Width * 2 - 1, 1 - e.Touches[0].Y / Pad.Height * 2);
+    }
+}
