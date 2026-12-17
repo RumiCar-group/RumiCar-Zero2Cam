@@ -5,7 +5,8 @@ namespace RumiCar.Mobile.Core;
 /// <summary>What became of putting the phone on the car's Wi-Fi.</summary>
 /// <param name="Ready">The phone is on the car's network, as far as the system tells.</param>
 /// <param name="Message">One line for the log ("" = nothing to say).</param>
-public sealed record NetworkJoin(bool Ready, string Message);
+/// <param name="NoWay">There is no network that could lead to the car (only the mobile one): connecting is not tried.</param>
+public sealed record NetworkJoin(bool Ready, string Message, bool NoWay = false);
 
 /// <summary>
 /// The phone's Wi-Fi as the drive manager needs it (Android: ConnectivityManager,

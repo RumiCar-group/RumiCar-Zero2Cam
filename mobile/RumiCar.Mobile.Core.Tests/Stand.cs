@@ -100,13 +100,14 @@ internal sealed class Network : ICarNetwork
     public int Joins, Releases, Doubts;
     public string LastSsid = "";
     public string? Problem;
+    public bool NoWay;
 
     public Task<NetworkJoin> JoinAsync(string ssid, string host, bool mayAsk, CancellationToken ct)
     {
         Joins++;
         if (Problem is not null) throw new InvalidOperationException(Problem);
         LastSsid = ssid;
-        return Task.FromResult(new NetworkJoin(true, ""));
+        return Task.FromResult(NoWay ? new NetworkJoin(false, "", NoWay: true) : new NetworkJoin(true, ""));
     }
 
     public void Doubt() => Doubts++;

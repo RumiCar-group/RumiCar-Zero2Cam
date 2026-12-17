@@ -171,15 +171,15 @@ public sealed class DriveSession
         _lastConnectFailure = null;
         try
         {
-            await JoinNetworkAsync(cts.Token);
+            var way = await JoinNetworkAsync(cts.Token);
             var start = _clock.Elapsed;   // the time for the car, after the system's dialog
             while (true)
             {
-                var (connected, again) = await TryConnectAsync(reconnecting: false, cts.Token);
+                var (connected, again) = way ? await TryConnectAsync(reconnecting: false, cts.Token) : (false, FirstConnectWindow);
                 if (connected) return;
                 if (_clock.Elapsed - start >= again) break;
                 await Task.Delay(1000, cts.Token);
-                await JoinNetworkAsync(cts.Token);   // at once when nothing has changed
+                way = await JoinNetworkAsync(cts.Token);   // at once when nothing has changed
             }
             State.AddLog("車に接続できませんでした。車の電源と、スマホの Wi-Fi が車のアクセスポイント（" + State.Ssid + "）につながっているかを確認してください" + ConnectHint);
         }
@@ -200,10 +200,11 @@ public sealed class DriveSession
         if (!_suspended) _network.Release();
     }
 
-    private async Task JoinNetworkAsync(CancellationToken ct)
+    /// <summary>False when there is no network that could lead to the car.</summary>
+    private async Task<bool> JoinNetworkAsync(CancellationToken ct)
     {
         _monitor.PcWifiWatched = false;
-        if (!State.JoinWifi) return;
+        if (!State.JoinWifi) return true;
         var mayAsk = _lastJoinAsked is not TimeSpan last || _clock.Elapsed - last >= JoinInterval;
         NetworkJoin join;
         try
@@ -220,6 +221,7 @@ public sealed class DriveSession
         _monitor.PcWifiWatched = _network.Watched;
         if (join.Message.Length > 0 && join.Message != _lastJoinMessage) State.AddLog(join.Message);
         _lastJoinMessage = join.Message;
+        return !join.NoWay;
     }
 
     /// <summary>One attempt.  Again: how long after the start another one is worth it (not when the car has answered and refused).</summary>
@@ -382,8 +384,7 @@ public sealed class DriveSession
                 cts.Token.ThrowIfCancellationRequested();
                 attempt++;
                 State.ConnectionState = $"再接続中…（{attempt} 回目）";
-                await JoinNetworkAsync(cts.Token);
-                if ((await TryConnectAsync(reconnecting: true, cts.Token)).Connected)
+                if (await JoinNetworkAsync(cts.Token) && (await TryConnectAsync(reconnecting: true, cts.Token)).Connected)
                 {
                     State.AddLog($"再接続しました（{attempt} 回目）");
                     return;
