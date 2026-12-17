@@ -60,14 +60,14 @@ internal sealed class CarNetwork : ICarNetwork
             Drop();
             ct.ThrowIfCancellationRequested();
         }
-        if (!mayAsk) return new NetworkJoin(false, "");
+        if (!mayAsk) return NotJoined("");
         if (_usersOwn)
         {
             // The phone knows this Wi-Fi and returns to it by itself: the system's dialog only when that takes long (the next time this may ask).
             _usersOwn = false;
-            return new NetworkJoin(false, "");
+            return NotJoined("");
         }
-        if (ssid.Length == 0) return new NetworkJoin(false, "車の Wi-Fi の名前（SSID）が設定されていません");
+        if (ssid.Length == 0) return NotJoined("車の Wi-Fi の名前（SSID）が設定されていません");
 
         var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
         var request = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.SetNetworkSpecifier(specifier)!.Build()!;
@@ -84,7 +84,13 @@ internal sealed class CarNetwork : ICarNetwork
             throw;
         }
         Drop();
-        return new NetworkJoin(false, $"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
+        return NotJoined($"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
+    }
+
+    private NetworkJoin NotJoined(string message)
+    {
+        var active = _manager.ActiveNetwork is { } network ? _manager.GetNetworkCapabilities(network) : null;
+        return new NetworkJoin(false, message, NoWay: active is null || active.HasTransport(TransportType.Cellular));
     }
 
     public void Doubt()
