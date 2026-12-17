@@ -450,6 +450,20 @@ void test_servers(const fs::path& base_pack) {
     ev = wait_event(c, "estop");
     CHECK(!ev.is_null() && ev["data"]["active"] == false);
     CHECK(!state.estop());
+    // An e-stop asked for while the link's own is active: the reason becomes the user's, which nobody clears by itself.
+    CHECK(state.set_estop(true, "heartbeat"));
+    ev = wait_event(c, "estop");
+    r = request(c, "estop", nullptr);
+    CHECK(r["ok"] == true);
+    ev = wait_event(c, "estop");
+    CHECK(ev["data"]["active"] == true && ev["data"]["reason"] == "request");
+    CHECK(!state.set_estop(true, "disconnected"));   // and it stays the user's
+    r = request(c, "get_status", nullptr);
+    CHECK(r["result"]["estop"] == true && r["result"]["estop_reason"] == "request");
+    r = request(c, "estop_clear", nullptr);
+    CHECK(r["ok"] == true);
+    ev = wait_event(c, "estop");
+    CHECK(!state.estop());
     // estop_clear counts as a heartbeat: after a reconnection the last heartbeat
     // is old, and the manual mode must not stop again right after the clear.
     std::this_thread::sleep_for(400ms);   // longer than the 300 ms heartbeat timeout
