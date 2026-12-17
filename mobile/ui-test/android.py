@@ -147,10 +147,8 @@ def main():
     adb("root")
     time.sleep(3)
     adb("wait-for-device")
-    for kind in ("http", "https"):
-        adb("shell", "settings", "put", "global", f"captive_portal_{kind}_url", f"{kind}://10.0.2.2:9/")
-    adb("shell", "settings", "put", "global", "captive_portal_fallback_url", "http://10.0.2.2:9/")
-    adb("shell", "settings", "put", "global", "captive_portal_other_fallback_urls", "http://10.0.2.2:9/")
+    for port in ("80", "443"):   # the system's check for internet fails on the Wi-Fi only
+        adb("shell", "iptables", "-I", "OUTPUT", "-o", "wlan0", "-p", "tcp", "--dport", port, "-j", "REJECT")
     adb("shell", "svc", "wifi", "disable")
     time.sleep(3)
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
@@ -185,7 +183,7 @@ def main():
     tap("connect")
     check("connected", lambda: find("connection")[0].get("text") == "接続済み", 20)
     check("the connections go over the Wi-Fi, not over the mobile network", over_wifi, 0)
-    print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-420", check=False))
+    print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-700", check=False))
     time.sleep(2)
     picture("03-connected")
     tap("mode-manual")
@@ -283,6 +281,9 @@ if __name__ == "__main__":
         failures.append(str(e))
         picture("99-failure")
     if failures:
+        print(adb("shell", "dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-900", check=False))
+        print(adb("shell", "ip rule; ip route show table all | grep -v local | head -40; ip addr show wlan0", check=False))
+        print(adb("logcat", "-d", "-s", "RumiCar", check=False)[-3000:])
         print(adb("logcat", "-d", "-b", "crash", check=False)[-8000:])
         print(adb("logcat", "-d", "-s", "DOTNET", "AndroidRuntime", "monodroid", "mono-rt", check=False)[-4000:])
     print("all checks passed" if not failures else f"{len(failures)} checks failed")
