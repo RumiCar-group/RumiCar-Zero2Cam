@@ -417,6 +417,7 @@ public sealed class DriveSession
     {
         if (_suspended) return;
         _suspended = true;
+        _suspendedAt = _clock.Elapsed;
         _resume = _car is not null || State.Phase == LinkPhase.Reconnecting;
         var auto = State.IsAuto;
         _connecting?.Cancel();
@@ -433,6 +434,7 @@ public sealed class DriveSession
     {
         if (!_suspended) return;
         _suspended = false;
+        if (_clock.Elapsed - _suspendedAt > KeepRecordingFor) _keepRecording = false;
         var resume = _resume;
         _resume = false;
         if (_car is not null || _connecting is not null && !_connecting.IsCancellationRequested) return;
@@ -638,6 +640,10 @@ public sealed class DriveSession
 
     // 「収録開始」 was pressed: after an interruption another recording begins with the connection, until 「収録停止」 or 「切断」.
     private bool _keepRecording;
+    private TimeSpan _suspendedAt;
+
+    /// <summary>After this long in the background a recording does not go on by itself: the user has done something else.</summary>
+    private static readonly TimeSpan KeepRecordingFor = TimeSpan.FromMinutes(10);
 
     /// <summary>「収録開始」 / 「収録停止」.</summary>
     public void ToggleRecording()
