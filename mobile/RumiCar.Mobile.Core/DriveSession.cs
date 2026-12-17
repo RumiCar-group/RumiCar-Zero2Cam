@@ -87,6 +87,8 @@ public sealed class DriveSession
 
     // What list_versions last said is current and previous (directory names), for the activation planner.
     private string _currentLogic = "", _currentPack = "", _previousLogic = "", _previousPack = "";
+    private static readonly TimeSpan FramesLagBehind = TimeSpan.FromSeconds(1);
+    private TimeSpan _toldAt;                       // the last status or e-stop from the control channel
 
     private uint _lastThrottled;
     private bool _abiWarned;
@@ -507,6 +509,7 @@ public sealed class DriveSession
 
     private void ShowEStop(bool active, string reason)
     {
+        _toldAt = _clock.Elapsed;
         _estopReason = active ? reason : "";
         State.EStopActive = active;
         State.EStop = active ? "作動中（" + Words.EStopReason(_estopWanted ? "request" : reason) + "）" : "なし";
@@ -516,6 +519,7 @@ public sealed class DriveSession
     {
         if (data.ValueKind != JsonValueKind.Object) return;
         _lastStatus = data;
+        _toldAt = _clock.Elapsed;
         if (CarConnection.GetString(data, "mode") is string mode) SetMode(mode);
         if (CarConnection.GetString(data, "startup_mode") is string startup) State.StartupMode = Words.Mode(startup);
         var packVersion = CarConnection.GetString(data, "pack_version");
@@ -614,8 +618,13 @@ public sealed class DriveSession
         State.LogicState = h.StateName.Length > 0 ? Words.State(h.StateName) : h.State.ToString();
         State.Command = RumiCarApi.CommandText(h.Steer, h.SteerPwm, h.DriveDir, h.DrivePwm);
         State.LogicCommand = RumiCarApi.CommandText(h.LogicSteer, h.LogicSteerPwm, (h.Flags & 0x2) != 0 ? RumiCarApi.Brake : h.LogicDriveDir, h.LogicDrivePwm);   // FAULT flag: braked
-        if (h.Mode.Length > 0 && h.Mode != State.Mode) SetMode(h.Mode);
-        if (h.EStop != State.EStopActive) ShowEStop(h.EStop, _estopReason);
+        // The control channel tells every change; a frame from before the change may arrive after it, and must not
+        // take the mode back (that would let go of the pad).  Frames count only once nothing has changed for a while.
+        if (_clock.Elapsed - _toldAt > FramesLagBehind)
+        {
+            if (h.Mode.Length > 0 && h.Mode != State.Mode) SetMode(h.Mode);
+            if (h.EStop != State.EStopActive) ShowEStop(h.EStop, _estopReason);
+        }
         if (h.Throttled != _lastThrottled) ApplyThrottled(h.Throttled);
         var aux = AuxFormat1.Decode(h);
         if (aux is not null || _overlay.Names.Count > 0) State.Detections = _overlay.Describe(aux);
