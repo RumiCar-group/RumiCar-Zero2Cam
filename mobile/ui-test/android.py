@@ -105,6 +105,7 @@ def touch(action, x, y):
 
 def main():
     adb("wait-for-device")
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # other applications' "isn't responding" on a slow emulator
     adb("uninstall", PACKAGE, check=False)
     adb("install", "-r", apk)
     adb("logcat", "-c", check=False)
