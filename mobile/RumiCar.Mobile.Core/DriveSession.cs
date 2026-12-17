@@ -87,6 +87,7 @@ public sealed class DriveSession
     // Only the newest frame is shown; frames are dropped from the screen when the UI falls behind.
     private readonly object _frameLock = new();
     private TelemetryFrame? _latestFrame;
+    private TelemetryFrame? _latestImage;           // the newest with an image: not every frame has one
     private bool _renderQueued;
     private int _framesReceived, _imagesReceived;
 
@@ -110,7 +111,7 @@ public sealed class DriveSession
     /// <summary>What to check on this system when the car cannot be reached, added to the log after a failed first connection ("" = nothing).</summary>
     public string ConnectHint { get; init; } = "";
 
-    /// <summary>A frame to show: the frame, and the boxes to draw over its image (UI thread).</summary>
+    /// <summary>An image to show: its frame, and the boxes to draw over it (UI thread).</summary>
     public event Action<TelemetryFrame, IReadOnlyList<OverlayBox>>? FrameReady;
 
     /// <summary>The connection ended: the last image is old (UI thread).</summary>
@@ -308,7 +309,7 @@ public sealed class DriveSession
         _pendingManualMax = _pendingAutoLimit = _pendingManualAccel = _pendingPadSteer = false;
         State.DriveSettingsEnabled = false;
         State.DriveSettingsNote = "接続時に車の設定値を取得します";
-        lock (_frameLock) _latestFrame = null;
+        lock (_frameLock) _latestFrame = _latestImage = null;
         ImageStale?.Invoke();
         try
         {
@@ -558,10 +559,8 @@ public sealed class DriveSession
         if (frame.Jpeg.Length > 0) Interlocked.Increment(ref _imagesReceived);
         lock (_frameLock)
         {
-            // A frame without an image does not push one with an image off the screen: the car's loop may be faster than its camera.
-            if (frame.Jpeg.Length == 0 && _latestFrame is { Jpeg.Length: > 0 } waiting)
-                frame = new TelemetryFrame { Header = frame.Header, Jpeg = waiting.Jpeg };
             _latestFrame = frame;
+            if (frame.Jpeg.Length > 0) _latestImage = frame;
             if (_renderQueued) return;
             _renderQueued = true;
         }
@@ -570,11 +569,12 @@ public sealed class DriveSession
 
     private void ShowLatestFrame()
     {
-        TelemetryFrame? frame;
+        TelemetryFrame? frame, image;
         lock (_frameLock)
         {
             frame = _latestFrame;
-            _latestFrame = null;
+            image = _latestImage;
+            _latestFrame = _latestImage = null;
             _renderQueued = false;
         }
         if (frame is null || _car is null) return;
@@ -601,8 +601,10 @@ public sealed class DriveSession
         if (h.Throttled != _lastThrottled) ApplyThrottled(h.Throttled);
         var aux = AuxFormat1.Decode(h);
         if (aux is not null || _overlay.Names.Count > 0) State.Detections = _overlay.Describe(aux);
-        if (!State.ShowImage) return;
-        FrameReady?.Invoke(frame, State.ShowOverlay ? _overlay.Boxes(aux, h.ImageWidth, h.ImageHeight) : Array.Empty<OverlayBox>());
+        if (image is null || !State.ShowImage) return;
+        // The boxes are those of the image shown, not of a later frame without one.
+        var of = image.Header;
+        FrameReady?.Invoke(image, State.ShowOverlay ? _overlay.Boxes(AuxFormat1.Decode(of), of.ImageWidth, of.ImageHeight) : Array.Empty<OverlayBox>());
     }
 
     // --- commands -------------------------------------------------------------------------------

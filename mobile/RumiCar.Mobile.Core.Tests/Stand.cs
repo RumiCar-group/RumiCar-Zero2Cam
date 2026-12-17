@@ -10,7 +10,12 @@ internal sealed class UiThread : SynchronizationContext
 {
     private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
 
-    public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        try { _queue.Add((d, state)); }
+        catch (InvalidOperationException) { }   // the test has ended
+    }
+
     public void Post(Action action) => Post(_ => action(), null);
 
     public void Run(Func<Task> main)
@@ -63,7 +68,7 @@ internal sealed class Car(string work, string repository) : IDisposable
     private double Duty(int channel)
     {
         var dir = Path.Combine(work, "pwmchip", "pwm" + channel);
-        for (var i = 0; i < 20; i++)
+        for (var i = 0; i < 500; i++)
         {
             // The core rewrites the files in place: an empty read is a write in progress.
             if (long.TryParse(File.ReadAllText(Path.Combine(dir, "duty_cycle")), out var duty)
