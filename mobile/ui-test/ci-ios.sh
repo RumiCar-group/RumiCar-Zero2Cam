@@ -18,8 +18,15 @@ limited 120 xcrun simctl boot "$device" || true
 # The first start of a simulator prepares its data: minutes on a slow runner.
 limited 1200 xcrun simctl bootstatus "$device" -b | tail -3 || { echo "the simulator does not start"; exit 1; }
 step "install"
-limited 300 xcrun simctl install "$device" "$1"
-xcrun simctl list devices | grep "$device"
+installed=""
+for try in 1 2; do
+  limited 300 xcrun simctl install "$device" "$1" && { installed=1; break; }
+  step "the simulator does not answer: started again"
+  limited 60 xcrun simctl shutdown "$device" || true
+  limited 120 xcrun simctl boot "$device" || true
+  limited 600 xcrun simctl bootstatus "$device" -b | tail -3 || true
+done
+[ -n "$installed" ] || { echo "the application cannot be installed"; exit 1; }
 # The car only now: the first start of a simulator takes all the Mac has.
 RUMICAR_STAND_SLOW=1 "$here/../car-stand/run.sh" "$2" > "$2.log" 2>&1 &
 stand=$!
