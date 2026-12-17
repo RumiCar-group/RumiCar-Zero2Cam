@@ -44,7 +44,7 @@ for try in 1 2; do
   tail -20 "$2-test.log"
 done
 step "result $status"
-grep -E "^(OK|FAIL|all checks)|error:|Test Case|Failing" "$2-test.log" || true
+grep -E "^(OK|FAIL|all checks|     press|       [0-9])|error:|Test Case|Failing" "$2-test.log" || true
 if [ "$status" != 0 ]; then
   tail -60 "$2-test.log"
   echo "--- crash reports"
