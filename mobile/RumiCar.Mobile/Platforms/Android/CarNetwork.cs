@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Android.Content;
 using Android.Net;
@@ -24,13 +25,18 @@ internal sealed class CarNetwork : ICarNetwork
     /// <summary>The networks there are come at once; a little longer for one that is just being joined.</summary>
     private static readonly TimeSpan LookTimeout = TimeSpan.FromMilliseconds(1500);
 
+    /// <summary>The phone returns by itself to a Wi-Fi it knows (a car switched off and on: its start, then the phone's next scan).</summary>
+    private static readonly TimeSpan OwnReturnTime = TimeSpan.FromSeconds(60);
+
     private readonly ConnectivityManager _manager =
         (ConnectivityManager)Android.App.Application.Context.GetSystemService(Context.ConnectivityService)!;
     private readonly object _lock = new();
     private Callback? _callback;   // registered while the car's network is asked for or used
+    private Callback? _beside;     // while one is asked for: watches for the phone joining the car's Wi-Fi by itself
     private Network? _bound;
     private string _ssid = "";
     private bool _usersOwn;        // the car's Wi-Fi was joined in the system's settings, not asked for from here
+    private long _ownMissing;      // since when it is not there (Stopwatch; 0 = it is there)
 
     public bool Watched { get { lock (_lock) return _bound is not null; } }
     public event Action<PcWifiEvent>? Changed;
@@ -44,17 +50,18 @@ internal sealed class CarNetwork : ICarNetwork
         }
         Drop();
         _ssid = ssid;
-        if (IPAddress.TryParse(host, out var address))
+        var car = IPAddress.TryParse(host, out var address) ? Java.Net.InetAddress.GetByAddress(address.GetAddressBytes()) : null;
+        if (car is not null)
         {
             // A Wi-Fi that the phone is already on and that has the car's address in its own subnet.  The callback
             // tells the networks there are now, and goes on to tell the loss of the one that is used.
-            var watch = new Callback(this, Java.Net.InetAddress.GetByAddress(address.GetAddressBytes()));
+            var watch = new Callback(this, car);
             lock (_lock) _callback = watch;
             _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build()!, watch);
             await Task.WhenAny(watch.Result.Task, Task.Delay(LookTimeout, ct));
             if (watch.Result.Task.IsCompleted)
             {
-                _usersOwn = true;
+                FoundOwn();
                 return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
             }
             Drop();
@@ -63,20 +70,36 @@ internal sealed class CarNetwork : ICarNetwork
         if (!mayAsk) return NotJoined("");
         if (_usersOwn)
         {
-            // The phone knows this Wi-Fi and returns to it by itself: the system's dialog only when that takes long (the next time this may ask).
-            _usersOwn = false;
-            return NotJoined("");
+            // The phone knows this Wi-Fi and returns to it by itself: the system's dialog only when that takes long.
+            if (_ownMissing == 0) _ownMissing = Stopwatch.GetTimestamp();
+            if (Stopwatch.GetElapsedTime(_ownMissing) < OwnReturnTime) return NotJoined("");
         }
         if (ssid.Length == 0) return NotJoined("車の Wi-Fi の名前（SSID）が設定されていません");
 
         var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
         var request = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.SetNetworkSpecifier(specifier)!.Build()!;
         var callback = new Callback(this, null);
-        lock (_lock) _callback = callback;
+        // Meanwhile the phone may join the car's Wi-Fi by itself, or the user in the settings: the request, and with it the
+        // system's dialog, is withdrawn then.  "Internet" is what such a Wi-Fi claims and one given to the request does not.
+        var beside = car is null ? null : new Callback(this, car);
+        lock (_lock)
+        {
+            _callback = callback;
+            _beside = beside;
+        }
         _manager.RequestNetwork(request, callback, (int)JoinTimeout.TotalMilliseconds);
+        if (beside is not null)
+            _manager.RegisterNetworkCallback(new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.AddCapability(NetCapability.Internet)!.Build()!, beside);
         try
         {
-            if (await callback.Result.Task.WaitAsync(ct)) return new NetworkJoin(true, $"スマホを車の Wi-Fi（{ssid}）に接続しました");
+            if (beside is not null) await Task.WhenAny(callback.Result.Task, beside.Result.Task).WaitAsync(ct);
+            else await callback.Result.Task.WaitAsync(ct);
+            if (Settle(beside))
+            {
+                FoundOwn();
+                return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
+            }
+            if (callback.Result.Task is { IsCompletedSuccessfully: true, Result: true }) return new NetworkJoin(true, $"スマホを車の Wi-Fi（{ssid}）に接続しました");
         }
         catch (System.OperationCanceledException)
         {
@@ -85,6 +108,28 @@ internal sealed class CarNetwork : ICarNetwork
         }
         Drop();
         return NotJoined($"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
+    }
+
+    private void FoundOwn()
+    {
+        _usersOwn = true;
+        _ownMissing = 0;
+    }
+
+    /// <summary>One of the two callbacks of a request stays, the one whose network is used.  True: the one beside the request.</summary>
+    private bool Settle(Callback? beside)
+    {
+        Callback? over;
+        var own = false;
+        lock (_lock)
+        {
+            own = beside is not null && _beside == beside && beside.Result.Task.IsCompleted;
+            over = own ? _callback : _beside;
+            if (own) _callback = beside;
+            _beside = null;
+        }
+        if (over is not null) _manager.UnregisterNetworkCallback(over);
+        return own;
     }
 
     private NetworkJoin NotJoined(string message)
@@ -106,19 +151,21 @@ internal sealed class CarNetwork : ICarNetwork
     {
         Drop();
         _usersOwn = false;
+        _ownMissing = 0;
     }
 
     private void Drop()
     {
-        Callback? callback;
+        Callback? callback, beside;
         lock (_lock)
         {
-            callback = _callback;
-            _callback = null;
+            (callback, beside) = (_callback, _beside);
+            _callback = _beside = null;
             _bound = null;
         }
         _manager.BindProcessToNetwork(null);
         if (callback is not null) _manager.UnregisterNetworkCallback(callback);
+        if (beside is not null) _manager.UnregisterNetworkCallback(beside);
     }
 
     private void Bind(Network network)
@@ -157,8 +204,9 @@ internal sealed class CarNetwork : ICarNetwork
             lock (owner._lock)
             {
                 // After a loss the next JoinAsync looks for the network again, with a callback of its own.
-                if (owner._callback != this || _lost) return;
+                if ((owner._callback != this && owner._beside != this) || _lost) return;
                 if (owner._bound is null) owner.Bind(network);
+                else if (!owner._bound.Equals(network)) return;   // the other one of the two was first
             }
             Result.TrySetResult(true);
         }
@@ -169,7 +217,7 @@ internal sealed class CarNetwork : ICarNetwork
         {
             lock (owner._lock)
             {
-                if (owner._callback != this || owner._bound is null || !owner._bound.Equals(network)) return;
+                if ((owner._callback != this && owner._beside != this) || owner._bound is null || !owner._bound.Equals(network)) return;
                 owner._bound = null;
                 _lost = true;
             }
