@@ -56,7 +56,7 @@ jobs:
         run: dotnet workload install maui-android
       # Signed with the debug key of the build machine: for trying out, not for distribution.
       - name: Build the APK (all warnings are errors)
-        run: dotnet publish "$PROJECT" -p:MobilePlatform=android -c Release -p:InformationalVersion="$INFO_VERSION" -o "$RUNNER_TEMP/apk"
+        run: dotnet publish "$PROJECT" -p:MobilePlatform=android -f net10.0-android -c Release -p:InformationalVersion="$INFO_VERSION" -o "$RUNNER_TEMP/apk"
       - name: The APK
         run: |
           ls -l "$RUNNER_TEMP/apk"
@@ -98,7 +98,7 @@ jobs:
 
   ios:
     name: iPhone
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
@@ -107,6 +107,8 @@ jobs:
       - name: Tools
         run: |
           ls -d /Applications/Xcode*.app
+          # The iOS workload names the Xcode it needs, the newest one.
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
           xcodebuild -version
           dotnet workload install maui-ios
           dotnet workload list
@@ -117,11 +119,11 @@ jobs:
           echo "INFO_VERSION=${v}+g${sha:0:7}" >> "$GITHUB_ENV"
       - name: Build for the iPhone, not signed (all warnings are errors)
         run: >
-          dotnet build "$PROJECT" -p:MobilePlatform=ios -c Release -r ios-arm64
+          dotnet build "$PROJECT" -p:MobilePlatform=ios -f net10.0-ios -c Release -r ios-arm64
           -p:EnableCodeSigning=false -p:InformationalVersion="$INFO_VERSION"
       - name: Build for the simulator
         run: |
-          dotnet build "$PROJECT" -p:MobilePlatform=ios -c Release -r iossimulator-arm64 -p:InformationalVersion="$INFO_VERSION"
+          dotnet build "$PROJECT" -p:MobilePlatform=ios -f net10.0-ios -c Release -r iossimulator-arm64 -p:InformationalVersion="$INFO_VERSION"
           mkdir -p out && cp -R RumiCar.Mobile/bin/Release/net10.0-ios/iossimulator-arm64/*.app out/
           ls -d out/*.app
       - name: The application on the simulator against the car stand
