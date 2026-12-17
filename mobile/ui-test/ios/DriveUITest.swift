@@ -89,7 +89,18 @@ final class DriveUITest: XCTestCase {
                 print("OK   \(what)" + (press > 1 ? " (press \(press))" : ""))
                 return
             }
-            print("     press \(press): \(samples.count) readings, \(samples.min() ?? 0) to \(samples.max() ?? 0)")
+            // One reading may fall between the writes of the two files (free, brake), so what was held counts, not the extremes.
+            var runs: [String] = []
+            var from = 0
+            for i in 1...samples.count where i == samples.count || abs(samples[i] - samples[from]) > 0.001 {
+                if i - from >= 3 { runs.append(String(format: "%.2f x%d", samples[from], i - from)) }
+                from = i
+            }
+            print("     press \(press): \(runs.joined(separator: ", "))")
+            element("tab-log").tap()
+            sleep(1)
+            for line in app.staticTexts.allElementsBoundByIndex.prefix(30) where line.label.contains(":") { print("       \(line.label)") }
+            element("tab-drive").tap()
             sleep(2)
         }
         waitFor(what, 0) { false }
