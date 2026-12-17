@@ -819,7 +819,11 @@ public sealed class DriveSession
         _manual.Stop();
         _manualSent = null;
         State.ManualEnabled = on;
-        if (!on) State.ManualStatus = "手動モードで操作可能";
+        if (!on)
+        {
+            _drivenByHand = null;
+            State.ManualStatus = "手動モードで操作可能";
+        }
         ManualTick();
     }
 

@@ -283,13 +283,36 @@ def main():
     tap_at(tab_status)
     time.sleep(1)
     picture("07-status")
-    tap_at(tab_drive)   # the status page changes all the time, so the screen is read on 「走行」 again
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")   # leads to 「走行」; the status page changes all the time, so the screen is read there
+    time.sleep(1)
+    check("Back: from another tab to the driving page", lambda: shown("pad") is not None, 5)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(2)
+    check("Back while the car is used: the application stays", lambda: shown("connection") == "接続済み", 5)
+    tap_at(tab_drive)
     time.sleep(1)
     tap("connect")
     check("disconnected", lambda: find("connection")[0].get("text") == "切断", 5)
     picture("09-disconnected")
     pid = adb("shell", "pidof", PACKAGE, check=False).strip()
     check("the application is still running", lambda: pid != "", 0)
+
+    # An e-stop outlives the application, which the system may end at any time in the background.
+    tap("estop")
+    check("e-stop without a connection: waits to be sent", lambda: shown("estop") == "停止を送信待ち", 5)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(5)
+    adb("shell", "am", "kill", PACKAGE)
+    time.sleep(2)
+    check("ended by the system", lambda: adb("shell", "pidof", PACKAGE, check=False).strip() == "", 5)
+    adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    find("connect", wait=90)
+    check("started again: still waits to be sent", lambda: shown("estop") == "停止を送信待ち", 5)
+    tap("connect")
+    check("sent with the connection", lambda: shown("estop") == "非常停止中", 20)
+    tap("estop-clear")
+    check("cleared", lambda: shown("estop") == "非常停止", 5)
+    tap("connect")
 
 
 if __name__ == "__main__":
