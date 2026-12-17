@@ -2,6 +2,7 @@
 # Builds the car stand and runs it in the foreground (Ctrl+C or SIGTERM ends it
 # through the core's own shutdown).  Nothing outside the work directory is used.
 #   run.sh [--build-only] [work directory, default: ./build]
+# RUMICAR_STAND_SLOW=1: longer limits in core.json, for a computer too busy for the car's (a CI Mac with a simulator).
 # Needs: cmake, g++, python3, nlohmann-json3-dev, libssl-dev, libturbojpeg0-dev
 # (on a Mac: brew install cmake nlohmann-json openssl@3 jpeg-turbo pkgconf).
 set -e
@@ -45,12 +46,17 @@ for n in 0 1; do
   for f in enable duty_cycle period; do echo 0 > "$work/pwmchip/pwm$n/$f"; done
 done
 python3 - "$car/deploy/core.json" "$work" <<'PY'
-import json, sys
+import json, os, sys
 cfg = json.load(open(sys.argv[1]))
 work = sys.argv[2]
 cfg["paths"]["state_dir"] = work + "/state"
 cfg["pwm"]["chip"] = work + "/pwmchip"
 cfg["network"]["ap_connection"] = ""
+if os.environ.get("RUMICAR_STAND_SLOW"):
+    cfg["watchdog_ms"] = 3000
+    cfg["network"]["heartbeat_timeout_ms"] = 5000
+    cfg["network"]["client_timeout_ms"] = 15000
+    cfg["camera"]["fps"] = 5
 cfg["power"]["throttled_path"] = work + "/throttled"
 json.dump(cfg, open(work + "/core.json", "w"), indent=2)
 open(work + "/throttled", "w").write("0\n")

@@ -4,7 +4,7 @@
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$3"
-"$here/../car-stand/run.sh" "$2" > "$2.log" 2>&1 &
+RUMICAR_STAND_SLOW=1 "$here/../car-stand/run.sh" "$2" > "$2.log" 2>&1 &
 stand=$!
 for i in $(seq 240); do
   grep -q "control loop started" "$2.log" 2>/dev/null && break
@@ -13,8 +13,9 @@ for i in $(seq 240); do
 done
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
-all = [d for r, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
-print(all[-1]["udid"])')"
+all = [d for r, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in r for d in ds if d["name"].startswith("iPhone 1")]
+all.sort(key=lambda d: ("Pro" in d["name"], "Max" in d["name"]))
+print(all[0]["udid"])')"
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b > /dev/null
 xcrun simctl list devices | grep "$device"

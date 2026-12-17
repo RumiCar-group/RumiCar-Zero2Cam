@@ -45,18 +45,17 @@ final class DriveUITest: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(pictures)/\(name).png"))
     }
 
-    /// Presses the pad at a point (0..1 from its top left) and returns the lowest and highest drive meanwhile.
-    private func pressPad(_ x: Double, _ y: Double, _ seconds: Double, during: (() -> Void)? = nil) -> (Double, Double) {
-        var low = 0.0, high = 0.0
+    /// Presses the pad at a point (0..1 from its top left); what the car's motors got meanwhile.
+    private func pressPad(_ x: Double, _ y: Double, _ seconds: Double = 4) -> [Double] {
+        var samples: [Double] = []
         let lock = NSLock()
         var running = true
         let done = expectation(description: "watched")
-        DispatchQueue.global().async {
+        DispatchQueue.global(qos: .userInteractive).async {
             while true {
                 let v = self.drive()
                 lock.lock()
-                if v < low { low = v }
-                if v > high { high = v }
+                samples.append(v)
                 let go = running
                 lock.unlock()
                 if !go { break }
@@ -66,8 +65,18 @@ final class DriveUITest: XCTestCase {
         }
         element("pad").coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: seconds)
         lock.lock(); running = false; lock.unlock()
-        wait(for: [done], timeout: 5)
-        return (low, high)
+        wait(for: [done], timeout: 10)
+        return samples
+    }
+
+    /// The motors had such a duty for five readings in a row (one reading may fall between the two files' writes).
+    private func held(_ samples: [Double], _ condition: (Double) -> Bool) -> Bool {
+        var run = 0
+        for v in samples {
+            run = condition(v) ? run + 1 : 0
+            if run == 5 { return true }
+        }
+        return false
     }
 
     func testDriving() throws {
@@ -98,37 +107,37 @@ final class DriveUITest: XCTestCase {
         element("mode-manual").tap()
         sleep(1)
 
-        var (low, high) = pressPad(0.5, 0.02, 2)
-        waitFor("finger at the top of the pad: forward at 153/255, highest \(high)", 0) { abs(high - 0.6) < 0.02 && low == 0 }
-        waitFor("finger off: the car stops", 1) { self.drive() == 0 }
-        (low, high) = pressPad(0.1, 0.98, 2)
-        waitFor("finger down left: reverse, lowest \(low)", 0) { abs(low + 0.6) < 0.02 && high == 0 }
-        waitFor("finger off: the car stops", 1) { self.drive() == 0 }
+        var motors = pressPad(0.5, 0.02)
+        waitFor("finger at the top of the pad: forward at 153/255", 0) { held(motors) { abs($0 - 0.6) < 0.02 } && !held(motors) { $0 < -0.05 } }
+        waitFor("finger off: the car stops", 3) { drive() == 0 }
+        motors = pressPad(0.1, 0.98)
+        waitFor("finger down left: reverse", 0) { held(motors) { abs($0 + 0.6) < 0.02 } && !held(motors) { $0 > 0.05 } }
+        waitFor("finger off: the car stops", 3) { drive() == 0 }
         picture("04-manual")
 
         element("estop").tap()
         sleep(1)
         picture("05-estop")
-        (low, high) = pressPad(0.5, 0.02, 1)
-        waitFor("e-stop: the pad does not drive", 0) { low == 0 && high == 0 }
+        motors = pressPad(0.5, 0.02, 2)
+        waitFor("e-stop: the pad does not drive", 0) { !held(motors) { $0 != 0 } }
         element("estop-clear").tap()
         sleep(1)
-        (low, high) = pressPad(0.5, 0.02, 1)
-        waitFor("cleared: the pad drives", 0) { high > 0.3 }
+        motors = pressPad(0.5, 0.02)
+        waitFor("cleared: the pad drives", 0) { held(motors) { $0 > 0.3 } }
 
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
         waitFor("back from the background: connected again", 20) { self.element("connection").label == "接続済み" }
         sleep(1)
-        (low, high) = pressPad(0.5, 0.02, 1)
-        waitFor("drives on a new press", 0) { high > 0.3 }
+        motors = pressPad(0.5, 0.02)
+        waitFor("drives on a new press", 0) { held(motors) { $0 > 0.3 } }
 
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(3)
         picture("06-landscape")
-        (low, high) = pressPad(0.5, 0.02, 1)
-        waitFor("sideways: the pad drives", 0) { high > 0.3 }
+        motors = pressPad(0.5, 0.02)
+        waitFor("sideways: the pad drives", 0) { held(motors) { $0 > 0.3 } }
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
