@@ -22,8 +22,9 @@
     <Version>0.8.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
-    <!-- X.Y.Z as X*10000 + Y*100 + Z: the stores need a whole number that grows. -->
-    <ApplicationVersion>$([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[0]), 10000)), $([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[1]), 100)), $(Version.Split('.')[2])))))</ApplicationVersion>
+    <!-- X.Y.Z and the number of the submission (1..99): a store takes each number once, and only a growing one.  0.8.0, first: 80001. -->
+    <StoreBuild Condition="'$(StoreBuild)' == ''">1</StoreBuild>
+    <ApplicationVersion>$([MSBuild]::Add($([MSBuild]::Multiply($([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[0]), 10000)), $([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[1]), 100)), $(Version.Split('.')[2]))))), 100)), $(StoreBuild)))</ApplicationVersion>
 
     <!-- The wire formats (RumiCar.Protocol) are serialised with System.Text.Json by reflection. -->
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
@@ -31,7 +32,7 @@
 
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
     <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>   <!-- WifiNetworkSpecifier -->
-    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <AndroidPackageFormats Condition="'$(AndroidPackageFormats)' == ''">apk</AndroidPackageFormats>   <!-- Google Play takes aab -->
   </PropertyGroup>
 
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">

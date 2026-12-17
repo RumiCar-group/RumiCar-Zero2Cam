@@ -70,6 +70,22 @@ jobs:
         run: |
           ls -l "$RUNNER_TEMP/apk"
           mkdir -p out && cp "$RUNNER_TEMP"/apk/*-Signed.apk out/RumiCarDriveManager-android.apk
+      - name: What Google Play asks for (target API, 16 KB pages, the bundle)
+        if: matrix.api == 35
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/aapt2" dump badging out/RumiCarDriveManager-android.apk | grep -E "^(package|minSdk|targetSdk|sdkVersion|uses-permission|native-code)"
+          "$tools/aapt2" dump badging out/RumiCarDriveManager-android.apk | grep -q "^targetSdkVersion:'36'"
+          "$tools/zipalign" -c -P 16 4 out/RumiCarDriveManager-android.apk && echo "16 KB: aligned in the APK"
+          unzip -q -o out/RumiCarDriveManager-android.apk 'lib/arm64-v8a/*' -d "$RUNNER_TEMP/so"
+          for f in "$RUNNER_TEMP"/so/lib/arm64-v8a/*.so; do
+            for align in $(readelf -lW "$f" | awk '$1 == "LOAD" { print $NF }'); do
+              if [ $((align)) -lt 16384 ]; then echo "not for 16 KB pages: $(basename "$f")"; exit 1; fi
+            done
+          done
+          echo "16 KB: $(ls "$RUNNER_TEMP"/so/lib/arm64-v8a | wc -l) libraries are built for it"
+          dotnet publish "$PROJECT" -p:MobilePlatform=android -f net10.0-android -c Release -p:InformationalVersion="$INFO_VERSION" -p:AndroidPackageFormats=aab -o "$RUNNER_TEMP/aab"
+          ls -l "$RUNNER_TEMP"/aab/*.aab
       - uses: actions/upload-artifact@v5
         if: matrix.api == 35   # the same APK in both
         with:
@@ -134,6 +150,14 @@ jobs:
         run: >
           dotnet build "$PROJECT" -p:MobilePlatform=ios -f net10.0-ios -c Release -r ios-arm64
           -p:EnableCodeSigning=false -p:InformationalVersion="$INFO_VERSION"
+      - name: What the App Store asks for (privacy manifest, the icon without transparency)
+        run: |
+          app="$(ls -d RumiCar.Mobile/bin/Release/net10.0-ios/ios-arm64/*.app)"
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
+          plutil -p "$app/Info.plist" | grep -E "CFBundle(Identifier|ShortVersionString|Version)|MinimumOSVersion|DTSDKName|UIDeviceFamily" -A2
+          icon="$(find RumiCar.Mobile/obj -name '*.png' -path '*appicon*' -exec sh -c 'sips -g pixelWidth "$1" | grep -q 1024 && echo "$1"' _ {} \; | head -1)"
+          echo "icon: $icon"
+          sips -g pixelWidth -g hasAlpha "$icon"
 
   ios-simulator:
     name: iPhone simulator
