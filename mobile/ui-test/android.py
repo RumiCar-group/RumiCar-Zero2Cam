@@ -141,10 +141,10 @@ def steady(want, readings=25):
 
 
 def touch(action, x, y):
-    # Android runs ahead of a moving finger (by up to half of the last step), and a real one corrects that with the
-    # positions that follow: so does the second MOVE.
-    for _ in range(2 if action == "MOVE" else 1):
-        adb("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
+    # Android runs ahead of a moving finger (by up to half of the last step) and keeps that position while the finger's own
+    # does not change at all.  A real finger is never that still: it trembles by a pixel or two, as here.
+    for dy in (0, 2, 1, 0) if action == "MOVE" else (0,):
+        adb("shell", "input", "motionevent", action, str(int(x)), str(int(y) + dy))
 
 
 def wifi_ready():
