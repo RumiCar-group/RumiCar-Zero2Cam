@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using Android.Content;
 using Android.Net;
@@ -25,9 +24,6 @@ internal sealed class CarNetwork : ICarNetwork
     /// <summary>The networks there are come at once; a little longer for one that is just being joined.</summary>
     private static readonly TimeSpan LookTimeout = TimeSpan.FromMilliseconds(1500);
 
-    /// <summary>The phone returns by itself to a Wi-Fi it knows (a car switched off and on: its start, then the phone's next scan).</summary>
-    private static readonly TimeSpan OwnReturnTime = TimeSpan.FromSeconds(60);
-
     private readonly ConnectivityManager _manager =
         (ConnectivityManager)Android.App.Application.Context.GetSystemService(Context.ConnectivityService)!;
     private readonly object _lock = new();
@@ -36,7 +32,6 @@ internal sealed class CarNetwork : ICarNetwork
     private Network? _bound;
     private string _ssid = "";
     private bool _usersOwn;        // the car's Wi-Fi was joined in the system's settings, not asked for from here
-    private long _ownMissing;      // since when it is not there (Stopwatch; 0 = it is there)
 
     public bool Watched { get { lock (_lock) return _bound is not null; } }
     public event Action<PcWifiEvent>? Changed;
@@ -61,19 +56,16 @@ internal sealed class CarNetwork : ICarNetwork
             await Task.WhenAny(watch.Result.Task, Task.Delay(LookTimeout, ct));
             if (watch.Result.Task.IsCompleted)
             {
-                FoundOwn();
+                _usersOwn = true;
                 return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
             }
             Drop();
             ct.ThrowIfCancellationRequested();
         }
+        // The phone knows this Wi-Fi and returns to it by itself.  The system's dialog would cover the page meanwhile, and stay
+        // there with a message when the phone has returned: it comes only when the user presses 「接続」 again.
+        if (_usersOwn) return NotJoined("スマホが車の Wi-Fi に戻るのを待っています（戻らないときは、スマホの設定でつなぐか、「中止」の後に「接続」を押してください）");
         if (!mayAsk) return NotJoined("");
-        if (_usersOwn)
-        {
-            // The phone knows this Wi-Fi and returns to it by itself: the system's dialog only when that takes long.
-            if (_ownMissing == 0) _ownMissing = Stopwatch.GetTimestamp();
-            if (Stopwatch.GetElapsedTime(_ownMissing) < OwnReturnTime) return NotJoined("");
-        }
         if (ssid.Length == 0) return NotJoined("車の Wi-Fi の名前（SSID）が設定されていません");
 
         var specifier = new WifiNetworkSpecifier.Builder().SetSsid(ssid).Build();
@@ -96,7 +88,7 @@ internal sealed class CarNetwork : ICarNetwork
             else await callback.Result.Task.WaitAsync(ct);
             if (Settle(beside))
             {
-                FoundOwn();
+                _usersOwn = true;
                 return new NetworkJoin(true, "スマホは車の Wi-Fi に接続しています");
             }
             if (callback.Result.Task is { IsCompletedSuccessfully: true, Result: true }) return new NetworkJoin(true, $"スマホを車の Wi-Fi（{ssid}）に接続しました");
@@ -108,12 +100,6 @@ internal sealed class CarNetwork : ICarNetwork
         }
         Drop();
         return NotJoined($"車の Wi-Fi（{ssid}）に接続できません（見つからない、または接続の確認で許可されませんでした）");
-    }
-
-    private void FoundOwn()
-    {
-        _usersOwn = true;
-        _ownMissing = 0;
     }
 
     /// <summary>One of the two callbacks of a request stays, the one whose network is used.  True: the one beside the request.</summary>
@@ -151,7 +137,6 @@ internal sealed class CarNetwork : ICarNetwork
     {
         Drop();
         _usersOwn = false;
-        _ownMissing = 0;
     }
 
     private void Drop()
