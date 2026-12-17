@@ -31,6 +31,10 @@ public partial class MainWindow : Window
     private string? _lastConnectFailure;   // a failure repeated by the next attempts is logged once
     private bool _autoClearing;            // an automatic estop_clear is on its way
 
+    // The control channel tells every change of the mode and the e-stop; telemetry from before it may arrive this much later.
+    private static readonly TimeSpan FramesLagBehind = TimeSpan.FromSeconds(1);
+    private TimeSpan _toldAt;              // the last status or e-stop from the control channel
+
     // Recording runs on the telemetry thread so that every frame is written
     // even when the UI is busy; the lock covers start/stop from the UI thread.
     private readonly object _sessionLock = new();
@@ -49,8 +53,7 @@ public partial class MainWindow : Window
     private readonly ManualInput _manual = new();
     private readonly DispatcherTimer _manualTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    private (int Steer, int SteerPwm, int DriveDir, int DrivePwm)? _manualSent;   // last command the car accepted; null = send the next one in any case
-    private bool _manualSending;
+    private readonly ManualSender _manualSender = new();
     private bool _manualMode;
 
     // Drive settings the car keeps (docs 5.2): a change on a control is sent with
@@ -117,6 +120,7 @@ public partial class MainWindow : Window
         };
         _manual.MaxDrive = _vm.ManualMaxDrive;
         _manual.PadSteerStrength = _vm.PadSteerStrength;
+        _manualSender.Log += _vm.AddLog;
         _manualTimer.Tick += (_, _) => ManualTick();
         _manualTimer.Start();
         _settingsTimer.Tick += async (_, _) =>
@@ -267,12 +271,14 @@ public partial class MainWindow : Window
         car.FrameReceived += OnFrameReceived;
         car.Disconnected += ex => Ui(() => OnDisconnected(car, ex));
         if (!reconnecting) _vm.ConnectionState = "接続中…";
+        _vm.InUse = true;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(reconnecting ? 5 : 10));
             await car.ConnectAsync("RumiCarDriveManager", timeout.Token);
             ct.ThrowIfCancellationRequested();
+            if (!car.IsConnected) throw new IOException("接続直後に切断されました");   // its Disconnected has come already, before it became _car
         }
         catch (Exception ex)
         {
@@ -288,12 +294,17 @@ public partial class MainWindow : Window
                     _vm.AddLog($"車は前の接続をまだ閉じていません（受信が途絶えた接続は車が {car.LinkTimeout.TotalSeconds:F0} 秒ほどで閉じます）。再接続を続けます");
             }
             _lastConnectFailure = message;
-            if (!reconnecting) _vm.ConnectionState = "切断";
+            if (!reconnecting)
+            {
+                _vm.ConnectionState = "切断";
+                _vm.InUse = false;
+            }
             return false;
         }
 
         _lastConnectFailure = null;
         _car = car;
+        _reconnectCts = null;   // when the connection is lost again from here on, a new reconnection begins
         if (!reconnecting) _monitor.Connected(car.HelloResult);
         _wifiPolicy.ObserveLink(_clock.Elapsed, up: true);
         _framesReceived = 0;
@@ -309,6 +320,8 @@ public partial class MainWindow : Window
         if (_vm.AutoRecord) StartRecording();   // default: every connection is recorded
         try
         {
+            // Before anything else: an emergency stop pressed while the car could not be reached.
+            if (_vm.EStopWanted) await SendEStopAsync();
             await RefreshWifiAsync();
             var wifi = _wifi;
             _carNetwork = wifi is { Kind: PcWifi.Kind.Connected } ? wifi.Ssid : null;
@@ -324,6 +337,7 @@ public partial class MainWindow : Window
                 _vm.AddLog($"車の本体 {coreVersion} より新しい Release {_latestRelease.Tag} があります（「SD カードを作る…」で更新できます）");
             UpdateSdCardStatus();
             var status = await car.RequestAsync(ControlCodec.GetStatus(car.NextId()), CancellationToken.None);
+            if (!ReferenceEquals(car, _car)) return true;   // disconnected or lost meanwhile
             if (status.Ok && status.Result is JsonElement result)
             {
                 ApplyStatus(result);
@@ -354,6 +368,7 @@ public partial class MainWindow : Window
         var car = _car;
         _car = null;
         _vm.Connected = false;
+        _vm.InUse = _reconnectCts is not null;
         _vm.ConnectionState = _reconnectCts is null ? "切断" : "再接続待ち…";
         SetManualMode(false);
         _carNetwork = null;
@@ -379,6 +394,7 @@ public partial class MainWindow : Window
         _vm.AddLog($"自動で再接続します（{ReconnectInterval.TotalSeconds:F0} 秒ごと。やめるときは「再接続を中止」）");
         _lastConnectFailure = null;
         var attempt = 0;
+        var connected = false;
         try
         {
             while (!cts.IsCancellationRequested && _car is null)
@@ -387,9 +403,10 @@ public partial class MainWindow : Window
                 await Task.Delay(ReconnectInterval, cts.Token);
                 attempt++;
                 _vm.ConnectionState = $"再接続中…（{attempt} 回目）";
-                if (await TryConnectAsync(reconnecting: true, cts.Token))
+                connected = await TryConnectAsync(reconnecting: true, cts.Token);
+                if (connected)
                 {
-                    _vm.AddLog($"再接続しました（{attempt} 回目）");
+                    if (_car is not null) _vm.AddLog($"再接続しました（{attempt} 回目）");
                     return;
                 }
             }
@@ -399,10 +416,11 @@ public partial class MainWindow : Window
         {
             if (ReferenceEquals(_reconnectCts, cts)) _reconnectCts = null;
             cts.Dispose();
-            if (_car is null)
+            if (!connected)   // once connected, the end of that connection has set the state (and the next one may be on its way)
             {
                 ConnectButton.Content = "接続";
                 _vm.ConnectionState = "切断";
+                _vm.InUse = false;
                 _monitor.Reset();   // the cause after the loss stays unknown: the note at the loss remains
             }
         }
@@ -451,9 +469,11 @@ public partial class MainWindow : Window
         if (_closing) return;
         _closing = true;
         _reconnectCts?.Cancel();
+        _reconnectCts = null;
         await DisconnectAsync();
         _wlan?.Dispose();
         _wlan = null;
+        await Task.Yield();   // without a connection everything above ran at once, and Close() is refused while Closing is being handled
         Close();
     }
 
@@ -477,6 +497,7 @@ public partial class MainWindow : Window
             {
                 var active = evt.Data is JsonElement d && d.ValueKind == JsonValueKind.Object && d.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True;
                 var reason = CarConnection.GetString(evt.Data, "reason") ?? "";
+                _toldAt = _clock.Elapsed;
                 _vm.EStop = FormatEStop(active, reason);
                 _vm.AddLog(active ? "非常停止 作動: " + DescribeEStopReason(reason) : "非常停止 解除");
                 // The event got through, so the car is reachable again: an e-stop the link caused is cleared.
@@ -500,7 +521,11 @@ public partial class MainWindow : Window
 
     private void ApplyStatus(JsonElement data)
     {
-        if (data.ValueKind == JsonValueKind.Object) _lastStatus = data;
+        if (data.ValueKind == JsonValueKind.Object)
+        {
+            _lastStatus = data;
+            _toldAt = _clock.Elapsed;
+        }
         var mode = CarConnection.GetString(data, "mode");
         if (mode is not null) SetMode(mode);
         var startup = CarConnection.GetString(data, "startup_mode");
@@ -847,7 +872,8 @@ public partial class MainWindow : Window
         _lastThrottled = throttled;
     }
 
-    private static string FormatEStop(bool active, string reason) => active ? "作動中（" + DescribeEStopReason(reason) + "）" : "なし";
+    private string FormatEStop(bool active, string reason) =>
+        active ? "作動中（" + DescribeEStopReason(_vm.EStopWanted ? "request" : reason) + "）" : _vm.EStopWanted ? "送信待ち" : "なし";
 
     private static string DescribeEStopReason(string reason) => reason switch
     {
@@ -879,7 +905,7 @@ public partial class MainWindow : Window
         _manualMode = on;
         _manual.Stop();
         DrivePad.ReleaseMouseCapture();
-        _manualSent = null;
+        _manualSender.Restart();
         _vm.ManualEnabled = on;
         ManualTick();
     }
@@ -945,9 +971,14 @@ public partial class MainWindow : Window
         _vm.LogicState = h.StateName.Length > 0 ? FormatState(h.StateName) : h.State.ToString();
         _vm.Command = DescribeCommand(h.Steer, h.SteerPwm, h.DriveDir, h.DrivePwm);
         _vm.LogicCommand = DescribeCommand(h.LogicSteer, h.LogicSteerPwm, (h.Flags & 0x2) != 0 ? RumiCarApi.Brake : h.LogicDriveDir, h.LogicDrivePwm);   // FAULT flag: braked
-        if (h.Mode.Length > 0 && h.Mode != _vm.Mode) SetMode(h.Mode);
-        var estopText = h.EStop ? "作動中" : "なし";
-        if (!_vm.EStop.StartsWith(estopText, StringComparison.Ordinal)) _vm.EStop = estopText;
+        // A frame from before a change must not take the mode back (that would let go of the keys and the pad):
+        // frames count only once the control channel has told nothing new for a while.
+        if (_car is not null && _clock.Elapsed - _toldAt > FramesLagBehind)
+        {
+            if (h.Mode.Length > 0 && h.Mode != _vm.Mode) SetMode(h.Mode);
+            var estopText = h.EStop ? "作動中" : FormatEStop(false, "");
+            if (!_vm.EStop.StartsWith(estopText, StringComparison.Ordinal)) _vm.EStop = estopText;
+        }
         if (h.LogicVersion.Length > 0 || h.PackVersion.Length > 0) _vm.Versions = $"{h.LogicVersion} / {h.PackVersion}";
         if (h.BatteryMillivolts > 0) _vm.Battery = FormatBattery(h.BatteryMillivolts);
         if (h.Throttled != _lastThrottled || _vm.Power == "-") ApplyThrottled(h.Throttled);
@@ -1088,13 +1119,14 @@ public partial class MainWindow : Window
     /// cleared as soon as the car is reachable again (docs 6.2).  The car dropped
     /// the manual command with the e-stop, and the PC's manual input starts from
     /// stopped as well, so the car moves again only on a new key press or pad
-    /// touch.  An e-stop from 「非常停止」 (reason request) is never cleared here.
+    /// touch.  An e-stop from 「非常停止」 is never cleared here, also when the
+    /// car still gives the link's reason for it (<see cref="MainViewModel.EStopWanted"/>).
     /// </summary>
     private async Task ClearCommunicationEStopAsync(string reason)
     {
         if (reason != "heartbeat" && reason != "disconnected") return;
         var car = _car;
-        if (car is null || _autoClearing) return;
+        if (car is null || _autoClearing || _vm.EStopWanted) return;
         _autoClearing = true;
         try
         {
@@ -1106,7 +1138,7 @@ public partial class MainWindow : Window
             }
             _manual.Stop();
             DrivePad.ReleaseMouseCapture();
-            _manualSent = null;
+            _manualSender.Restart();
             _vm.AddLog($"通信が回復したため、非常停止（{DescribeEStopReason(reason)}）を自動で解除しました。手動の操作は停止から再開します（キー・パッドを操作し直してください）");
             ManualTick();
         }
@@ -1120,11 +1152,36 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnEStopClick(object sender, RoutedEventArgs e) =>
-        await SendAsync(car => ControlCodec.EStop(car.NextId()), "非常停止");
+    /// <summary>
+    /// 「非常停止」: the car brakes until 「非常停止解除」, and the keys and the pad
+    /// start from stopped after that.  Without a connection it is sent as soon
+    /// as there is one.
+    /// </summary>
+    private async void OnEStopClick(object sender, RoutedEventArgs e)
+    {
+        _vm.EStopWanted = true;
+        if (!_vm.EStop.StartsWith("作動中", StringComparison.Ordinal)) _vm.EStop = FormatEStop(false, "");
+        StopManual(null);
+        if (_car is null) _vm.AddLog("非常停止: 車に接続していないため、接続したときに送ります");
+        else await SendEStopAsync();
+    }
 
-    private async void OnEStopClearClick(object sender, RoutedEventArgs e) =>
-        await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
+    private async Task SendEStopAsync()
+    {
+        await SendAsync(car => ControlCodec.EStop(car.NextId()), "非常停止");
+        // No event comes when the car was already in an e-stop that the link caused: it is the user's now.
+        if (_vm.EStopWanted && _vm.EStop.StartsWith("作動中", StringComparison.Ordinal)) _vm.EStop = FormatEStop(true, "");
+    }
+
+    private async void OnEStopClearClick(object sender, RoutedEventArgs e)
+    {
+        _vm.EStopWanted = false;
+        if (_vm.EStop == "送信待ち") _vm.EStop = FormatEStop(false, "");
+        _manualSender.Restart();   // the car dropped the manual command with the e-stop
+        StopManual(null);
+        if (_car is null) _vm.AddLog("非常停止解除: 車に接続していないため、次の接続で非常停止を送るのをやめます（車が非常停止中の場合は、接続してから解除してください）");
+        else await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
+    }
 
     private async void OnModeAutoClick(object sender, RoutedEventArgs e) => await SetModeAsync(DriveMode.Auto);
     private async void OnModeManualClick(object sender, RoutedEventArgs e) => await SetModeAsync(DriveMode.Manual);
@@ -1237,6 +1294,12 @@ public partial class MainWindow : Window
     /// <summary>Every 50 ms and after every input: show the command and send it when it changed.</summary>
     private void ManualTick()
     {
+        if (_manualSender.Tick())
+        {
+            _manual.Stop();
+            DrivePad.ReleaseMouseCapture();
+            _vm.AddLog("手動操作: アプリの処理が一時的に止まったため、車を停止しました（キー・パッドを操作し直してください）");
+        }
         if (!_manualMode)
         {
             DrawPad(0, 0, false);
@@ -1255,38 +1318,12 @@ public partial class MainWindow : Window
         _vm.ManualStatus = estop + DescribeCommand(cmd.Steer, cmd.SteerPwm, cmd.DriveDir, cmd.DrivePwm) + (how.Length > 0 ? $"（{how}）" : "") + setPoint;
         DrawPad(cmd.SignedSteer, cmd.SignedDrive, true);
         var key = (cmd.Steer, cmd.SteerPwm, cmd.DriveDir, cmd.DrivePwm);
-        if (_manualSent == key || _manualSending) return;
-        _ = SendManualAsync(key);
+        if (_car is { } car && _manualSender.IsDue(key)) _ = SendManualAsync(car, key);
     }
 
-    private async Task SendManualAsync((int Steer, int SteerPwm, int DriveDir, int DrivePwm) c)
+    private async Task SendManualAsync(CarConnection car, (int Steer, int SteerPwm, int DriveDir, int DrivePwm) c)
     {
-        var car = _car;
-        if (car is null) return;
-        _manualSending = true;
-        try
-        {
-            var r = await car.RequestAsync(ControlCodec.ManualDrive(car.NextId(), c.Steer, c.SteerPwm, c.DriveDir, c.DrivePwm), CancellationToken.None);
-            if (r.Ok) _manualSent = c;
-            else
-            {
-                _vm.AddLog("手動操作: 拒否 (" + r.Error + ")");
-                _manualSent = c;   // not again until the command changes
-            }
-        }
-        catch (Exception ex)
-        {
-            // While connected, the same command is sent again on the next tick; a lost
-            // connection is handled by the reconnection (the command starts from stopped).
-            if (!car.IsConnected) return;
-            _vm.AddLog("手動操作の送信失敗: " + ex.Message);
-            _manualSent = null;
-        }
-        finally
-        {
-            _manualSending = false;
-        }
-        ManualTick();   // the inputs may have moved on while the request was out
+        if (await _manualSender.SendAsync(car, c)) ManualTick();   // the inputs may have moved on while the request was out
     }
 
     /// <summary>The marker on the pad shows the command being sent (steering zone, drive height).</summary>

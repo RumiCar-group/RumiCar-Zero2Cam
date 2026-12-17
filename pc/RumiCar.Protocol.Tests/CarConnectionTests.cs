@@ -33,8 +33,10 @@ public class CarConnectionTests
         public readonly TaskCompletionSource ControlClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public volatile bool AnswerHeartbeats = true;
+        public volatile bool AnswerManual = true;     // false: manual commands arrive, their answers do not come back (a slow link)
         public volatile bool Silent;                  // sends nothing at all (the link is gone, the sockets stay open)
         public readonly ConcurrentQueue<long> HeartbeatTimes = new();   // Stopwatch timestamps of received heartbeats
+        public readonly ConcurrentQueue<(long Time, int DriveDir, int DrivePwm)> ManualCommands = new();   // ... and of received manual_drive
 
         /// <param name="helloExtra">More members of the hello result, as JSON text after a comma (core 0.8.0: boot_id, ...).</param>
         public FakeCar(int? clientTimeoutMs = 1000, bool refuseBusy = false, string helloExtra = "")
@@ -94,6 +96,12 @@ public class CarConnectionTests
                     {
                         HeartbeatTimes.Enqueue(Stopwatch.GetTimestamp());
                         if (!AnswerHeartbeats) continue;
+                    }
+                    if (type == RequestType.ManualDrive)
+                    {
+                        var p = doc.RootElement.GetProperty("params");
+                        ManualCommands.Enqueue((Stopwatch.GetTimestamp(), p.GetProperty("drive_dir").GetInt32(), p.GetProperty("drive_pwm").GetInt32()));
+                        if (!AnswerManual) continue;
                     }
                     if (Silent) continue;
                     var result = type == RequestType.Hello
@@ -314,5 +322,98 @@ public class CarConnectionTests
         await using var old = new FakeCar(clientTimeoutMs: null);
         var (oldCar, _) = await ConnectAsync(old);
         await using (oldCar) Assert.Null(Link.CarRun.FromHello(oldCar.HelloResult));
+    }
+
+    // --- manual commands (ManualSender) ---------------------------------------------------
+
+    private static readonly (int, int, int, int) Stopped = (RumiCarApi.Center, 0, RumiCarApi.Free, 0);
+    private static (int, int, int, int) Forward(int pwm) => (RumiCarApi.Center, 0, RumiCarApi.Forward, pwm);
+
+    private static async Task<bool> WaitForAsync(Func<bool> condition, int ms)
+    {
+        var until = Stopwatch.GetTimestamp() + Stopwatch.Frequency * ms / 1000;
+        while (!condition())
+        {
+            if (Stopwatch.GetTimestamp() > until) return false;
+            await Task.Delay(5);
+        }
+        return true;
+    }
+
+    [Fact]
+    public async Task LessDriveDoesNotWaitForTheAnswerToTheCommandBefore()
+    {
+        await using var fake = new FakeCar(clientTimeoutMs: 60000);
+        var (car, _) = await ConnectAsync(fake);
+        using var sender = new ManualSender();
+        await using (car)
+        {
+            fake.AnswerManual = false;
+            Assert.True(sender.IsDue(Forward(100)));
+            var first = sender.SendAsync(car, Forward(100));
+            Assert.False(sender.IsDue(Forward(100)));                                  // sent already
+            Assert.False(sender.IsDue(Forward(150)));                                  // more drive waits for the answer
+            Assert.False(sender.IsDue((RumiCarApi.Left, 255, RumiCarApi.Forward, 100)));   // and so does the steering
+            Assert.True(sender.IsDue(Forward(60)));
+            Assert.True(sender.IsDue((RumiCarApi.Center, 0, RumiCarApi.Reverse, 100)));
+            Assert.True(sender.IsDue(Stopped));
+            var stop = sender.SendAsync(car, Stopped);
+            Assert.True(await WaitForAsync(() => fake.ManualCommands.Count == 2, 1000), "the stop reaches the car");
+            Assert.Equal(new[] { (RumiCarApi.Forward, 100), (RumiCarApi.Free, 0) }, fake.ManualCommands.Select(c => (c.DriveDir, c.DrivePwm)).ToArray());
+            Assert.False(first.IsCompleted);   // neither has been answered
+            Assert.False(stop.IsCompleted);
+        }
+    }
+
+    [Fact]
+    public async Task TheCarIsStoppedWhenTheTicksStop()
+    {
+        await using var fake = new FakeCar(clientTimeoutMs: 60000);
+        var (car, _) = await ConnectAsync(fake);
+        using var sender = new ManualSender();
+        await using (car)
+        {
+            sender.Tick();
+            Assert.True(await sender.SendAsync(car, Forward(100)));
+            for (var i = 0; i < 24; i++)   // longer than the limit
+            {
+                await Task.Delay(50);
+                Assert.False(sender.Tick());
+            }
+            Assert.Single(fake.ManualCommands);   // driven on as long as the ticks come
+            Assert.False(sender.IsDue(Forward(100)));
+
+            var lastTick = Stopwatch.GetTimestamp();
+            sender.Tick();
+            Assert.True(await WaitForAsync(() => fake.ManualCommands.Count == 2, 3000), "the watch stops the car");
+            var (time, direction, pwm) = fake.ManualCommands.Last();
+            Assert.Equal((RumiCarApi.Free, 0), (direction, pwm));
+            Assert.True(Stopwatch.GetElapsedTime(lastTick, time) >= ManualSender.StallLimit, "not before the limit");
+            Assert.Contains(fake.HeartbeatTimes, t => Stopwatch.GetElapsedTime(lastTick, t) > TimeSpan.FromMilliseconds(200));   // these alone would have kept it driving
+
+            Assert.True(sender.Tick());    // told once: the inputs start from stopped
+            Assert.False(sender.Tick());
+            Assert.True(sender.IsDue(Stopped));
+        }
+    }
+
+    [Fact]
+    public async Task TheWatchLeavesACarAloneThatIsNotDrivenByHand()
+    {
+        await using var fake = new FakeCar(clientTimeoutMs: 60000);
+        var (car, _) = await ConnectAsync(fake);
+        using var stopped = new ManualSender();
+        using var otherMode = new ManualSender();
+        await using (car)
+        {
+            await stopped.SendAsync(car, Forward(100));
+            await stopped.SendAsync(car, Stopped);
+            await otherMode.SendAsync(car, Forward(100));
+            otherMode.Restart();   // manual mode left: the car has dropped the command
+            await Task.Delay(ManualSender.StallLimit + TimeSpan.FromMilliseconds(500));
+            Assert.Equal(3, fake.ManualCommands.Count);
+            Assert.False(stopped.Tick());
+            Assert.False(otherMode.Tick());
+        }
     }
 }
