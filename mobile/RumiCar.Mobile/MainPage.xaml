@@ -14,7 +14,7 @@
                    VerticalOptions="Center" LineBreakMode="TailTruncation"/>
             <Button x:Name="ConnectButton" Text="{Binding ConnectText}" AutomationId="connect" Style="{StaticResource Primary}" Clicked="OnConnectClicked"/>
             <Button x:Name="EStopButton" Text="{Binding EStopText}" AutomationId="estop" Style="{StaticResource Danger.Button}" Padding="2,0" IsEnabled="{Binding InUse}" Pressed="OnEStopPressed"/>
-            <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding Connected}" Clicked="OnEStopClearClicked"/>
+            <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding CanClearEStop}" Clicked="OnEStopClearClicked"/>
         </Grid>
 
         <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">

@@ -289,6 +289,18 @@ ui.Run(async () =>
     await Check("connected", () => state.Connected, 8);
     await session.EStopClearAsync();
 
+    await session.ToggleConnectionAsync();
+    await session.ToggleConnectionAsync();
+    await Check("connected", () => state.Connected, 8);
+    relay.Interrupted = true;
+    await Check("the connection is lost", () => !state.Connected, 8);
+    await session.EStopAsync();
+    await Check("an e-stop waits to be sent and can be taken back", () => state is { CanClearEStop: true, EStopText: "停止を送信待ち" }, 0);
+    await session.EStopClearAsync();
+    await Check("taken back", () => state is { CanClearEStop: false, EStopText: "非常停止" }, 0);
+    relay.Interrupted = false;
+    await Check("connected, no e-stop", () => state.Connected && !state.EStopActive, 8);
+
     Console.WriteLine("--- no new image");
     await Check("images arrive", () => state.Connected && !state.EStopActive && state.Images > 10, 5);
     var staleBefore = stale;

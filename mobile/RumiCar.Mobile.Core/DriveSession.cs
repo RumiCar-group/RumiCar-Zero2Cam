@@ -766,7 +766,8 @@ public sealed class DriveSession
         State.EStopRequested = false;
         _manual.Stop();
         _manualSent = null;   // the car dropped the manual command with the e-stop
-        await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
+        if (_car is null) State.AddLog("非常停止解除: 車に接続していないため、次の接続で非常停止を送るのをやめます（車が非常停止中の場合は、接続してから解除してください）");
+        else await SendAsync(car => ControlCodec.EStopClear(car.NextId()), "非常停止解除");
     }
 
     /// <summary>
