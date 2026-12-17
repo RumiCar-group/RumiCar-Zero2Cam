@@ -227,7 +227,7 @@ def small_screen_large_text():
         adb("shell", "am", "force-stop", PACKAGE)
         adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
         find("connect", wait=90)
-        tap("connect")
+        press_connect()
         check("large text: connected", lambda: find("connection")[0].get("text") == "接続済み", 30)
         for rotation, width, height in (("0", 1080, 1920), ("1", 1920, 1080)):
             adb("shell", "settings", "put", "system", "user_rotation", rotation)
