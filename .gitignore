@@ -24,3 +24,5 @@ Thumbs.db
 
 # Car stand (mobile)
 mobile/car-stand/build/
+mobile/out/
+mobile/ui-test/ios/*.xcodeproj/

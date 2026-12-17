@@ -2,7 +2,8 @@
 # Builds the car stand and runs it in the foreground (Ctrl+C or SIGTERM ends it
 # through the core's own shutdown).  Nothing outside the work directory is used.
 #   run.sh [--build-only] [work directory, default: ./build]
-# Needs: cmake, g++, python3, nlohmann-json3-dev, libssl-dev, libturbojpeg0-dev.
+# Needs: cmake, g++, python3, nlohmann-json3-dev, libssl-dev, libturbojpeg0-dev
+# (on a Mac: brew install cmake nlohmann-json openssl@3 jpeg-turbo pkgconf).
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 car="$here/../../car"
@@ -15,17 +16,23 @@ work="$(cd "$work" && pwd)"
 cmake -S "$here" -B "$work/core" > "$work/cmake-core.log" 2>&1 || { cat "$work/cmake-core.log"; exit 1; }
 cmake --build "$work/core" -j > "$work/build-core.log" 2>&1 || { cat "$work/build-core.log"; exit 1; }
 # The logics as shipped (with their manifests), from the car's own build.
-cmake -S "$car" -B "$work/logic" -DRUMICAR_BUILD_CORE=OFF -DRUMICAR_BUILD_TESTS=OFF > "$work/cmake-logic.log" 2>&1 || { cat "$work/cmake-logic.log"; exit 1; }
-cmake --build "$work/logic" -j > "$work/build-logic.log" 2>&1 || { cat "$work/build-logic.log"; exit 1; }
+targets=""
+flags=""
+if [ "$(uname)" = Darwin ]; then
+  targets="--target tof_drive_manifest cam_drive_manifest"   # py_drive is Linux only
+  flags="-w"                                                 # the warnings of the Mac's compiler are not the car's
+fi
+cmake -S "$car" -B "$work/logic" -DRUMICAR_BUILD_CORE=OFF -DRUMICAR_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$flags" > "$work/cmake-logic.log" 2>&1 || { cat "$work/cmake-logic.log"; exit 1; }
+cmake --build "$work/logic" $targets -j > "$work/build-logic.log" 2>&1 || { cat "$work/build-logic.log"; exit 1; }
 
 # The state directory as the package's postinst makes it, with a camera pack
 # (the detectors of the vision tests) next to the shipped packs.
 state="$work/state"
 rm -rf "$state" "$work/pwmchip"
 mkdir -p "$state/logic" "$state/packs" "$state/current" "$state/previous" "$state/status"
-cp -a "$work"/logic/logic/stage/* "$state/logic/"
+cp -R "$work"/logic/logic/stage/* "$state/logic/"
 pack() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1]+"/manifest.json")); print(m["id"]+"-"+m["version"])' "$1"; }
-for p in base cam-base py-sample; do cp -a "$car/packs/$p" "$state/packs/$(pack "$car/packs/$p")"; done
+for p in base cam-base py-sample; do cp -R "$car/packs/$p" "$state/packs/$(pack "$car/packs/$p")"; done
 mkdir "$state/packs/stand-cam-0.1.0"
 sed -e 's/"traffic_light_red"/"red_light"/' -e 's/"traffic_light_green"/"green_light"/' "$car/packs/cam-base/params.json" > "$state/packs/stand-cam-0.1.0/params.json"
 cp "$car/tests/data/vision/pack.bin" "$state/packs/stand-cam-0.1.0/vision.bin"

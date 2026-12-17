@@ -4,6 +4,8 @@
     <!-- iPhone builds need a Mac; Linux and Windows build the Android application only. -->
     <TargetFrameworks>net10.0-android</TargetFrameworks>
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('osx'))">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
+    <!-- Only one of the two, with only its workload installed: -p:MobilePlatform=android or -p:MobilePlatform=ios. -->
+    <TargetFrameworks Condition="'$(MobilePlatform)' != ''">net10.0-$(MobilePlatform)</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <UseMaui>true</UseMaui>
     <SingleProject>true</SingleProject>

@@ -101,6 +101,7 @@ internal sealed class PadDrawable : IDrawable
         canvas.DrawString("右", area.Right - 48, area.Top, 40, h, HorizontalAlignment.Right, VerticalAlignment.Center);
         if (Marker is not { } m) return;
         const float r = 20;
+        if (w < 2 * r || h < 2 * r) return;   // while the page is laid out again (turning the phone)
         var cx = Math.Clamp(area.Center.X + (float)m.X * w / 2, area.Left + r, area.Right - r);
         var cy = Math.Clamp(area.Center.Y - (float)m.Y * h / 2, area.Top + r, area.Bottom - r);
         canvas.FillColor = Color.FromArgb("#1D4ED8");

@@ -212,7 +212,7 @@ if __name__ == "__main__":
         failures.append(str(e))
         picture("99-failure")
     if failures:
-        print(adb("logcat", "-d", "-v", "brief", "*:E", check=False)[-6000:])
-        print(adb("logcat", "-d", "-s", "DOTNET", "AndroidRuntime", "monodroid", "mono-rt", check=False)[-6000:])
+        print(adb("logcat", "-d", "-b", "crash", check=False)[-8000:])
+        print(adb("logcat", "-d", "-s", "DOTNET", "AndroidRuntime", "monodroid", "mono-rt", check=False)[-4000:])
     print("all checks passed" if not failures else f"{len(failures)} checks failed")
     sys.exit(1 if failures else 0)

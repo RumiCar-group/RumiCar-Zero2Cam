@@ -37,3 +37,7 @@ target_compile_definitions(rumicar-core-stand PRIVATE RUMICAR_CORE_VERSION="${CA
 target_link_libraries(rumicar-core-stand PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto PkgConfig::TURBOJPEG
                       Threads::Threads ${CMAKE_DL_LIBS})
 target_link_options(rumicar-core-stand PRIVATE -rdynamic)
+if(APPLE)
+  # The stand also runs on a Mac, for the iPhone simulator: the few Linux calls of the network code.
+  target_compile_options(rumicar-core-stand PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/mac_compat.hpp)
+endif()
