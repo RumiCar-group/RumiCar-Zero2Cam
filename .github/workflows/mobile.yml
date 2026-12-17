@@ -156,7 +156,7 @@ jobs:
           echo "INFO_VERSION=${v}+g${sha:0:7}" >> "$GITHUB_ENV"
       - name: Build for the simulator
         run: |
-          dotnet build "$PROJECT" -v:n -p:MobilePlatform=ios -f net10.0-ios -c Release -r iossimulator-arm64 -p:EnableCodeSigning=false -p:InformationalVersion="$INFO_VERSION"
+          dotnet build "$PROJECT" -p:MobilePlatform=ios -f net10.0-ios -c Release -r iossimulator-arm64 -p:EnableCodeSigning=false -p:InformationalVersion="$INFO_VERSION"
           mkdir -p out && cp -R RumiCar.Mobile/bin/Release/net10.0-ios/iossimulator-arm64/*.app out/
           ls -d out/*.app
       - name: The application on the simulator against the car stand
