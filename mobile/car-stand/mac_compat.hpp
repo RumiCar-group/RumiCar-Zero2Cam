@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -15,6 +16,9 @@
 #endif
 #ifndef TCP_USER_TIMEOUT
 #define TCP_USER_TIMEOUT TCP_NODELAY   // no such timeout: the client's silence still ends its connection
+#endif
+#ifndef POLLRDHUP
+#define POLLRDHUP POLLHUP
 #endif
 #if !defined(__linux__)
 inline int accept4(int fd, sockaddr* addr, socklen_t* len, int) { return ::accept(fd, addr, len); }
