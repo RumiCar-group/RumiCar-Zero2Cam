@@ -17,12 +17,13 @@
             <Button x:Name="EStopClearButton" Text="解除" AutomationId="estop-clear" IsEnabled="{Binding Connected}" Clicked="OnEStopClearClicked"/>
         </Grid>
 
-        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
-            <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" Clicked="OnTabClicked"/>
-            <Button Grid.Column="1" Text="状態" AutomationId="tab-status" Clicked="OnTabClicked"/>
-            <Button Grid.Column="2" Text="収録" AutomationId="tab-recordings" Clicked="OnTabClicked"/>
-            <Button Grid.Column="3" Text="設定" AutomationId="tab-settings" Clicked="OnTabClicked"/>
-            <Button Grid.Column="4" Text="ログ" AutomationId="tab-log" Clicked="OnTabClicked"/>
+        <Grid x:Name="Tabs" Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="4">
+            <Button Grid.Column="0" Text="走行" AutomationId="tab-drive" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="1" Text="状態" AutomationId="tab-status" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="2" Text="収録" AutomationId="tab-recordings" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="3" Text="版" AutomationId="tab-versions" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="4" Text="設定" AutomationId="tab-settings" Padding="2,0" Clicked="OnTabClicked"/>
+            <Button Grid.Column="5" Text="ログ" AutomationId="tab-log" Padding="2,0" Clicked="OnTabClicked"/>
         </Grid>
 
         <!-- 走行: image, modes, pad (laid out by Arrange) -->
@@ -133,6 +134,41 @@
                         </VerticalStackLayout>
                         <Button Grid.Column="1" Text="送る" AutomationId="send" CommandParameter="{Binding .}" Clicked="OnSendRecordingClicked"/>
                         <Button Grid.Column="2" Text="削除" AutomationId="delete" CommandParameter="{Binding .}" Clicked="OnDeleteRecordingClicked"/>
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+
+        <!-- 版: the logics and packs on the car -->
+        <CollectionView x:Name="VersionsView" Grid.Row="2" IsVisible="False" ItemsSource="{Binding InstalledVersions}" AutomationId="versions">
+            <CollectionView.Header>
+                <VerticalStackLayout Spacing="10" Padding="0,0,0,10">
+                    <Border Style="{StaticResource Card}">
+                        <VerticalStackLayout Spacing="8">
+                            <Button Text="ファイルを選んで車に送る…" AutomationId="push" Style="{StaticResource Primary}" IsEnabled="{Binding CanChangeVersions}" Clicked="OnSendFileClicked"/>
+                            <Label Text="ロジック／データのフォルダ（manifest.json を含む）か、自分のプログラムのフォルダ（drive.py を含む）を ZIP にしたもの。drive.py だけでも送れます。プログラムは送ると使用中になります。" Style="{StaticResource Muted.Label}"/>
+                            <Label Text="{Binding PushStatus}" AutomationId="push-status"/>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Text="データを戻す" AutomationId="rollback-pack" IsEnabled="{Binding CanChangeVersions}" Clicked="OnRollbackPackClicked"/>
+                                <Button Grid.Column="1" Text="ロジックを戻す" IsEnabled="{Binding CanChangeVersions}" Clicked="OnRollbackLogicClicked"/>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                    <Label Text="車にある版" Style="{StaticResource Section}"/>
+                </VerticalStackLayout>
+            </CollectionView.Header>
+            <CollectionView.EmptyView>
+                <Label Text="接続すると表示します" Style="{StaticResource Muted.Label}"/>
+            </CollectionView.EmptyView>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="core:VersionItem">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Padding="0,6">
+                        <VerticalStackLayout VerticalOptions="Center">
+                            <Label Text="{Binding Title}"/>
+                            <Label Text="{Binding Details}" Style="{StaticResource Muted.Label}"/>
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="使う" IsVisible="{Binding CanActivate}" CommandParameter="{Binding .}" Clicked="OnActivateClicked" VerticalOptions="Start"/>
+                        <Button Grid.Column="2" Text="削除" IsVisible="{Binding CanDelete}" CommandParameter="{Binding .}" Clicked="OnDeleteVersionClicked" VerticalOptions="Start"/>
                     </Grid>
                 </DataTemplate>
             </CollectionView.ItemTemplate>

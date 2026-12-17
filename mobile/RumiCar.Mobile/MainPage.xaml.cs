@@ -92,7 +92,7 @@ public partial class MainPage : ContentPage
             Place(Camera, 0, 0);
             Place(DriveControls, 1, 0);
         }
-        foreach (View body in new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
+        foreach (View body in new View[] { DriveView, StatusView, RecordingsView, VersionsView, SettingsView, LogView }) Grid.SetColumnSpan(body, landscape ? 2 : 1);
     }
 
     private static void Place(View view, int row, int column)
@@ -105,7 +105,7 @@ public partial class MainPage : ContentPage
 
     private void ShowTab(int index)
     {
-        var bodies = new View[] { DriveView, StatusView, RecordingsView, SettingsView, LogView };
+        var bodies = new View[] { DriveView, StatusView, RecordingsView, VersionsView, SettingsView, LogView };
         _session.PadUp();   // the pad may go out of sight under the finger
         for (var i = 0; i < bodies.Length; i++)
         {
@@ -190,6 +190,55 @@ public partial class MainPage : ContentPage
         }
         ListRecordings();
     }
+
+    // --- versions -----------------------------------------------------------------------------------------
+
+    private async void OnSendFileClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            // No filter: how a ZIP or Python file is called differs between the sources a phone offers.
+            var picked = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "車に送るファイル（ZIP または drive.py）" });
+            if (picked is null) return;
+            // The picker may have put the application in the background: the connection is made again first.
+            for (var i = 0; i < 100 && !_session.State.CanChangeVersions; i++) await Task.Delay(100);
+            if (!_session.State.CanChangeVersions)
+            {
+                _session.State.PushStatus = "送信できません: 車に接続していません";
+                return;
+            }
+            using var content = new MemoryStream();   // a ZIP file is read from its end, which not every source can do
+            await using (var stream = await picked.OpenReadAsync())
+            {
+                var buffer = new byte[81920];
+                for (int n; (n = await stream.ReadAsync(buffer)) > 0;)
+                {
+                    content.Write(buffer, 0, n);
+                    if (content.Length > SendFile.MaxBytes) throw new InvalidDataException($"ファイルが大きすぎます（{SendFile.MaxBytes / (1024 * 1024)} MB まで）");
+                }
+            }
+            content.Position = 0;
+            await _session.SendFileAsync(content, picked.FileName, Path.Combine(FileSystem.CacheDirectory, "send"));
+        }
+        catch (Exception ex)
+        {
+            _session.State.PushStatus = "ファイルを読めません: " + ex.Message;
+        }
+    }
+
+    private async void OnActivateClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Button)?.CommandParameter is VersionItem item) await _session.ActivateAsync(item);
+    }
+
+    private async void OnDeleteVersionClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Button)?.CommandParameter is not VersionItem item) return;
+        if (await DisplayAlertAsync("削除の確認", $"{item.Title} を車から削除します。よろしいですか？", "削除", "キャンセル")) await _session.DeleteVersionAsync(item);
+    }
+
+    private async void OnRollbackPackClicked(object? sender, EventArgs e) => await _session.RollbackAsync("pack");
+    private async void OnRollbackLogicClicked(object? sender, EventArgs e) => await _session.RollbackAsync("logic");
 
     /// <summary>Back (Android): to 「走行」 first; while the car is in use it does not close the application.</summary>
     protected override bool OnBackButtonPressed()

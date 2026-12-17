@@ -52,6 +52,8 @@ public sealed class DriveState : INotifyPropertyChanged
     private string _recordingStatus = "停止";
     private string _scenario = "";
     private string _note = "";
+    private string _pushStatus = "";
+    private bool _changingVersions;
     private string _linkNote = "";
     private string _linkNoteDetail = "";
 
@@ -71,6 +73,7 @@ public sealed class DriveState : INotifyPropertyChanged
             OnPropertyChanged(nameof(Connected));
             OnPropertyChanged(nameof(Idle));
             OnPropertyChanged(nameof(ConnectText));
+            OnPropertyChanged(nameof(CanChangeVersions));
         }
     }
     public bool Connected => _phase == LinkPhase.Connected;
@@ -151,6 +154,13 @@ public sealed class DriveState : INotifyPropertyChanged
     /// <summary>Scenario name written into the next recording's session.json.</summary>
     public string Scenario { get => _scenario; set => Set(ref _scenario, value); }
     public string Note { get => _note; set => Set(ref _note, value); }
+
+    /// <summary>The logics and packs on the car.</summary>
+    public ObservableCollection<VersionItem> InstalledVersions { get; } = new();
+    public string PushStatus { get => _pushStatus; set => Set(ref _pushStatus, value); }
+    /// <summary>A version is being sent, activated or deleted: one at a time.</summary>
+    public bool ChangingVersions { get => _changingVersions; set { if (Set(ref _changingVersions, value)) OnPropertyChanged(nameof(CanChangeVersions)); } }
+    public bool CanChangeVersions => Connected && !_changingVersions;
 
     /// <summary>Why the last connection was lost, in one line ("" = no loss yet).</summary>
     public string LinkNote { get => _linkNote; set { if (Set(ref _linkNote, value)) OnPropertyChanged(nameof(HasLinkNote)); } }
