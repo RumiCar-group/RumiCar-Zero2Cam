@@ -8,4 +8,6 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-feature android:name="android.hardware.wifi" android:required="true" />
+    <!-- From 37 on every connection to the car needs ACCESS_LOCAL_NETWORK, asked for at run time. -->
+    <uses-sdk android:targetSdkVersion="36" />
 </manifest>
