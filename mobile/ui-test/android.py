@@ -74,7 +74,7 @@ def picture(name):
 
 def duty(channel):
     d = os.path.join(work, "pwmchip", f"pwm{channel}")
-    for _ in range(50):
+    for _ in range(1000):
         try:
             return int(open(d + "/duty_cycle").read()) / int(open(d + "/period").read())
         except (ValueError, ZeroDivisionError):
