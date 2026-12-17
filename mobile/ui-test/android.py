@@ -104,6 +104,15 @@ def check(what, condition, wait=5.0):
         time.sleep(0.02)
 
 
+def steady(want, readings=25):
+    """The motors have this duty and keep it for half a second: not the start kick (20 ms at up to the limit)."""
+    for _ in range(readings):
+        if abs(drive() - want) > 0.01:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def touch(action, x, y):
     adb("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
 
@@ -199,10 +208,12 @@ def main():
 
     touch("DOWN", cx, cy)
     touch("MOVE", cx, y1 + 10)
-    check("finger at the top of the pad: forward at 153/255", lambda: abs(drive() - 0.6) < 0.02)
+    # As the pad counts it: the share of the limit (153) beyond the stop zone of 0.12.
+    duty = round(153 * (1 - 20 / (y2 - y1) - 0.12) / 0.88) / 255
+    check(f"finger near the top of the pad: forward at {duty * 255:.0f}/255", lambda: steady(duty), 10)
     picture("04-forward")
     touch("MOVE", x1 + 30, y2 - 10)
-    check("finger down left: reverse", lambda: drive() < -0.3)
+    check(f"finger down left: reverse at {duty * 255:.0f}/255", lambda: steady(-duty), 10)
     touch("UP", x1 + 30, y2 - 10)
     check("finger off: the car stops", lambda: drive() == 0, 1)
 

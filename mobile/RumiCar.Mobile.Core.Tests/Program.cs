@@ -99,6 +99,8 @@ ui.Run(async () =>
     await Check("manual mode", () => state.ManualEnabled);
     session.PadDown(0, 1);
     await Check("pad up: forward at the cap 153/255", () => car.Drive is var (f, r) && Math.Abs(f - r - 153 / 255.0) < 0.01);
+    await Task.Delay(1000);   // past the start kick and the acceleration
+    await Holds("... and stays there", () => car.Drive is var (f, r) && Math.Abs(f - r - 153 / 255.0) < 0.01, 1);
     await Check("marker at the top", () => marker is { X: 0, Y: > 0.99 });
     session.PadMove(-0.9, -1);
     await Check("pad down left: reverse, RC_steer(LEFT)", () => car.Drive is var (f, r) && r > f + 0.1 && state.Command.StartsWith("RC_steer(LEFT)", StringComparison.Ordinal));
